@@ -255,7 +255,21 @@ umask 077
 nohup bash server_ngrok.sh </dev/null >>website-tunnel.log 2>&1 &
 ```
 
-后续更新在本机构建前端、将后端和构建产物上传到新的 `releases/版本号` 目录，为新版本安装依赖并验证数据库结构，再切换 `current` 后 `restart`。更新不重新初始化数据库；如果结构变化，由维护者先备份再迁移。需要回退时将 `current` 指回兼容现有数据库的旧版本再重启，网站入口和端口保持不变。
+### 推送 main 后自动更新
+
+提交并推送到 `main` 即可触发 [网站测试和发布](https://github.com/ddd-Deng/pku-club_manager/actions/workflows/website.yml)。GitHub 检查前端 lint、mock 测试、类型和生产构建，并在临时 MySQL 8.4 的 `campus_club_test` 上运行后端测试。全部通过后，工作流将本次提交的前后端及 Linux 依赖发布为带 `website-` 前缀的预发布包。
+
+课程服务器约每三分钟检查一次最新 `main`，核对工作流结果、提交和包的 SHA-256，安装到新目录后再切换网站。测试失败时继续提供原版本。上线检查会读取首页、提交号和真实社团接口。应用检查失败会切回上一个版本。访问 [当前线上提交](https://definite-flinch-buzz.ngrok-free.dev/version.json) 可与 GitHub 提交号核对，GitHub 发布完成与网站完成切换之间有短暂延迟。
+
+有新数据库迁移时先创建共享库加密备份，再用服务器已有迁移账号升级。迁移应兼容上一个应用版本。MySQL 的部分结构变更无法自动撤销，迁移中断时发布进程会暂停，维护者应检查数据库和 `~/campus-club-web/migration-in-progress` 的记录，修复后再清除此标记。线上不会运行测试清库或演示数据初始化。
+
+DSW 整机重启后，恢复数据库、网站和上述 ngrok 入口，再在服务器执行以下命令恢复自动更新。重复启动由文件锁拦截。服务器部署脚本的安装位置为 `~/campus-club-web/deploy_website.py`，输出记录在同目录的 `deploy.log`。
+
+```bash
+cd ~/campus-club-web
+umask 077
+nohup python3 -u deploy_website.py </dev/null >>deploy.log 2>&1 &
+```
 
 服务器进程就绪后，临时开发检查也可使用本机 SSH 转发 `18087` 到服务器同一端口，但这只供维护者验证，不是公网部署的替代方案。
 

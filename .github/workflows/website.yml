@@ -1,0 +1,88 @@
+name: Test and publish website
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: ci-only-root
+          MYSQL_DATABASE: campus_club_test
+          MYSQL_USER: ci
+          MYSQL_PASSWORD: ci-only-test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping --silent"
+          --health-interval=5s --health-timeout=5s --health-retries=30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Test and build frontend
+        working-directory: frontend
+        run: |
+          npm ci --registry=https://registry.npmjs.org --replace-registry-host=always
+          npm run lint
+          npm run test:admin-mock
+          npm run build
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test backend against disposable MySQL
+        working-directory: backend
+        env:
+          TEST_DATABASE_URL: mysql+pymysql://ci:ci-only-test@127.0.0.1:3306/campus_club_test?charset=utf8mb4
+        run: |
+          python -m pip install -c requirements.lock.txt '.[dev]'
+          ruff check .
+          ruff check ../scripts/server_web.py ../scripts/deploy_website.py
+          python -m pytest -q
+      - name: Package tested code, assets and Linux dependencies
+        run: |
+          stage="$RUNNER_TEMP/website"
+          mkdir -p "$stage/frontend" "$stage/wheels"
+          git archive HEAD backend/app backend/migrations backend/alembic.ini backend/pyproject.toml | tar -x -C "$stage"
+          cp -r frontend/dist "$stage/frontend/"
+          printf '{"commit":"%s"}\n' "$GITHUB_SHA" > "$stage/frontend/dist/version.json"
+          python -m pip wheel -c backend/requirements.lock.txt -w "$stage/wheels" ./backend
+          tar -czf website.tar.gz -C "$stage" backend frontend wheels
+      - uses: actions/upload-artifact@v4
+        with:
+          name: website
+          path: website.tar.gz
+          retention-days: 2
+  publish:
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: website
+      - name: Publish the tested bundle for the course server
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="website-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          gh release create "$tag" website.tar.gz --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "Website ${GITHUB_SHA:0:12}" --notes "Tested main commit $GITHUB_SHA."
