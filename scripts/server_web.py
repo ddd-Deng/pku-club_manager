@@ -1,0 +1,171 @@
+"""Manage this project's website in ~/campus-club-web on the Linux server."""
+
+import argparse
+import fcntl
+import json
+import os
+import secrets
+import signal
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+from urllib.request import urlopen
+
+ROOT = Path.home() / "campus-club-web"
+PID_FILE = ROOT / "run.json"
+PORT = 18087
+
+
+def identity(pid):
+    try:
+        # Field 22 is the process start time, protecting against PID reuse.
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
+    except (OSError, IndexError):
+        return None
+
+
+def running():
+    try:
+        record = json.loads(PID_FILE.read_text())
+        return record if identity(record["pid"]) == record["started"] else None
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+def ready():
+    try:
+        with urlopen(f"http://127.0.0.1:{PORT}/api/test/hello", timeout=2) as response:
+            return json.load(response)["data"]["source"] == "server"
+    except (OSError, ValueError, KeyError):
+        return False
+
+
+def run():
+    os.umask(0o077)
+    with (ROOT / "service.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise SystemExit("Website supervisor already running") from None
+        with socket.socket() as probe:
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            probe.bind(("0.0.0.0", PORT))
+        token_file = ROOT / "token.key"
+        try:
+            with token_file.open("x") as output:
+                output.write(secrets.token_urlsafe(48))
+        except FileExistsError:
+            pass
+        app_config = Path.home() / "campus-club-mysql/etc/app.env"
+        database_url = next(
+            line.partition("=")[2].strip().strip("\"'")
+            for line in app_config.read_text().splitlines()
+            if line.startswith("DATABASE_URL=")
+        )
+        env = dict(os.environ)
+        env.update(DATABASE_URL=database_url, TOKEN_SECRET=token_file.read_text().strip())
+        record = {"pid": os.getpid(), "started": identity(os.getpid()), "port": PORT}
+        PID_FILE.write_text(json.dumps(record))
+        stopping = False
+        child = None
+
+        def shutdown(signum, frame):
+            nonlocal stopping
+            stopping = True
+            if child and child.poll() is None:
+                child.terminate()
+
+        signal.signal(signal.SIGTERM, shutdown)
+        signal.signal(signal.SIGINT, shutdown)
+        try:
+            while not stopping:
+                release = (ROOT / "current").resolve(strict=True)
+                assert release.is_relative_to(ROOT / "releases")
+                env["FRONTEND_DIST"] = str(release / "frontend/dist")
+                child = subprocess.Popen(
+                    [
+                        str(release / ".venv/bin/python"),
+                        "-m",
+                        "uvicorn",
+                        "app.website:create_website",
+                        "--factory",
+                        "--host",
+                        "0.0.0.0",
+                        "--port",
+                        str(PORT),
+                        "--workers",
+                        "1",
+                        "--no-server-header",
+                    ],
+                    cwd=release / "backend",
+                    env=env,
+                )
+                while child.poll() is None:
+                    if stopping:
+                        try:
+                            child.wait(timeout=15)
+                        except subprocess.TimeoutExpired:
+                            child.kill()
+                        break
+                    time.sleep(0.5)
+                if not stopping:
+                    time.sleep(3)
+        finally:
+            PID_FILE.unlink(missing_ok=True)
+
+
+def start():
+    if not running():
+        ROOT.mkdir(mode=0o700, exist_ok=True)
+        with (ROOT / "website.log").open("ab") as log:
+            child = subprocess.Popen(
+                [sys.executable, str(Path(__file__).resolve()), "run"],
+                stdout=log,
+                stderr=log,
+                stdin=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+        for _ in range(60):
+            if child.poll() is not None:
+                raise SystemExit("Website failed to start; inspect ~/campus-club-web/website.log")
+            if running() and ready():
+                break
+            time.sleep(0.5)
+        else:
+            stop()
+            raise SystemExit("Website startup timed out; supervisor stopped")
+    if not ready():
+        raise SystemExit("Website process exists but is not ready; inspect website.log")
+    print(f"Website ready on server port {PORT}")
+
+
+def stop():
+    record = running()
+    if not record:
+        print("Website is stopped")
+        return
+    os.kill(record["pid"], signal.SIGTERM)
+    for _ in range(40):
+        if not running():
+            print("Website stopped; database untouched")
+            return
+        time.sleep(0.5)
+    raise SystemExit("Website has not stopped yet; inspect website.log")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=["start", "stop", "restart", "status", "run"])
+    action = parser.parse_args().action
+    if action == "run":
+        run()
+    elif action == "status":
+        print(json.dumps({"running": bool(running()), "ready": ready(), "port": PORT}))
+    elif action == "stop":
+        stop()
+    else:
+        if action == "restart":
+            stop()
+        start()
