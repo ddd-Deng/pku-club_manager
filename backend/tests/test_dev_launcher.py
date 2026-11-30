@@ -1,7 +1,7 @@
 """Launcher process safety checks; never starts or kills real processes."""
 
 import importlib.util
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from unittest.mock import Mock
 
 import pytest
@@ -24,7 +24,9 @@ def backend_process(created="original"):
     }
 
 
-def test_process_identity_rejects_other_checkout_and_empty_command():
+def test_process_identity_rejects_other_checkout_and_empty_command(monkeypatch):
+    # The mocked process reports a Windows path even when CI runs on Linux.
+    monkeypatch.setattr(launcher, "BACKEND", PureWindowsPath("C:/course/project/backend"))
     process = backend_process()
     assert launcher.belongs_to_project("backend", process, 8080)
     process["command"] = process["command"].replace("backend\\", "backend-other\\")
