@@ -25,7 +25,7 @@ docker rm -f -v campus-club-ai-test
 - 命令（`frontend/`）：`npm run lint`；`npm run type-check`；`npm run test:admin-mock`
 - 结果：lint、类型检查无报错；mock 测试 4 通过、0 失败。
 
-## 2026-12-05 · 阶段 1 · 契约与前端数据层（`23f373f`）
+## 2026-12-05 · 阶段 1 · 契约与前端数据层（`ae9e940`）
 
 - 命令（`frontend/`）：`npm run lint`；`npm run type-check`；`npm run test:admin-mock`；`npm run test:ai-mock`；`npm run build`；`npx vite --port 5199 --strictPort` 后用 `curl` 请求首页
 - 结果：lint、类型检查无报错；admin mock 4 通过、ai mock 3 通过、0 失败；构建成功（保留原有大包提示）；开发服务器返回 HTTP 200。
@@ -41,7 +41,7 @@ docker rm -f -v campus-club-ai-test
 | 同上，连续 3 次，`docker desktop restart` 后再 1 次 | 失败：同一镜像层校验和不匹配（推测为此前写盘失败留下的损坏缓存，未证实） |
 | `docker pull -q mysql:8.4.11` | 成功。与共享开发库版本一致 |
 
-## 2026-12-05 · 阶段 1 · 后端迁移、权限与审计（`16ed79a`、`ae70f4b`、`c130f23`、`b1fc601`；运行时尚未提交，内容相同）
+## 2026-12-05 · 阶段 1 · 后端迁移、权限与审计（`008e08c`、`26cbd86`、`97f8241`、`759f544`；运行时尚未提交，内容相同）
 
 - 命令（`backend/`，不配置测试库，占位假值）：`.venv/bin/python -m pytest -q -p no:cacheprovider`
   - 结果：31 通过、0 失败、59 跳过。

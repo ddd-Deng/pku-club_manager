@@ -48,11 +48,11 @@
   - AI 服务异常用 HTTP 503 + 5000，沿用现有“服务暂不可用”惯例。
 - **契约中由 AI 补定、需确认的细节**：上传时 `visibility` 必填、无默认值；clubAdmin 传其他社团 `clubId` 返回 403；未配置密钥时即使无命中也返回 5000；返回 5000 时不保存问题和对话；对话标题取首问前 30 字；创建时未限定社团的对话续聊不得再传 `clubId`；检索关键词上限 200 字。
 - **改动文件与 commit**：
-  - `23f373f`：`docs/api.md`、`frontend/` 的 `types/ai.ts`、`api/{ai,kb,audit,request}.ts`、`mock/{db,index}.ts`、`mock/handlers/{ai,misc}.ts`、`tests/ai-mock.test.mjs`、`package.json`
-  - `16ed79a`：`models.py`、`migrations/versions/0004_ai_knowledge.py`、`tests/test_contract.py`、`tests/test_ai_migration.py`
-  - `ae70f4b`：`permissions.py`、`tests/test_ai_permissions.py`
-  - `c130f23`：`audit.py`、`tests/test_ai_audit.py`
-  - `b1fc601`：`tests/test_ai_api.py`（骨架）
+  - `ae9e940`：`docs/api.md`、`frontend/` 的 `types/ai.ts`、`api/{ai,kb,audit,request}.ts`、`mock/{db,index}.ts`、`mock/handlers/{ai,misc}.ts`、`tests/ai-mock.test.mjs`、`package.json`
+  - `008e08c`：`models.py`、`migrations/versions/0004_ai_knowledge.py`、`tests/test_contract.py`、`tests/test_ai_migration.py`
+  - `26cbd86`：`permissions.py`、`tests/test_ai_permissions.py`
+  - `97f8241`：`audit.py`、`tests/test_ai_audit.py`
+  - `759f544`：`tests/test_ai_api.py`（骨架）
 - **自己发现并修正的问题**：
   - 前端请求层在非 2xx 时用 HTTP 状态码覆盖业务码，503 + 5000 会变成 503；已改为保留业务码。
   - 阶段 0 建议的 AI 错误 HTTP 200 与现有惯例不符，已按代码改正。
@@ -60,3 +60,8 @@
 - **待人工审核：权限相关代码**（`permissions.py`、`tests/test_ai_permissions.py`、`audit.py`、契约 7.0）。合并到 `main` 之前须由人工审查，AI 不自行合并。结论：（由人工填写）
 - **【待确认】**：上线前的每用户每日提问上限；社团管理者能否查看本社团审计；审计保留期。
 - **没做／没做完**：后端 AI 接口、上传解析、检索、`llm_client`、新依赖、`.env.example` 配置项（阶段 2）；界面（阶段 3）；`CLAUDE.md` 等说明文档更新（阶段 4）。未推送、未合并。
+
+## 阶段 1 补充 · 2026-12-05 · 去除提交署名
+
+- **任务（原话摘要）**：提交信息和 PR 描述只写前缀加中文描述，不加任何署名或会话链接行；并要求改写已有提交。
+- **处理**：改写本分支 7 个未推送提交的提交信息；逐个核对说明、作者、时间和文件树一致。上文及测试记录中的 commit 哈希已换成改写后的值。
