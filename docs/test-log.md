@@ -172,3 +172,17 @@ docker rm -f -v campus-club-ai-test
 - 中和分隔标记不能防止资料用其他措辞诱导模型，提示注入仍依赖系统提示词与权限过滤。
 - 历史截断每次读取整个对话的消息，超长对话的开销未测。
 - 本轮未改前端，未重跑前端检查；真实模型未调用。
+
+## 2026-12-05 · 阶段 2 审查修订三
+
+- `22c610a`
+  - 命令（实现前）：`.venv/bin/python -m pytest -q -p no:cacheprovider tests/test_ai_documents.py -k "interpreter or two_pdfs or release"`（占位环境变量）：1 通过（独立解释器，现状即满足）、3 失败（并发上限不存在）。
+  - 命令（实现并发上限后）：`mysqltest.sh -rf`：219 通过、1 失败：`test_at_most_two_pdfs_are_parsed_at_once`。
+  - 原因：测试用的假解析进程正常退出但无输出，`json.loads` 异常未被转换，子线程直接抛出。修复：按解析失败处理，并增加“输出不合法”用例、收紧相关断言。
+  - 重跑 `mysqltest.sh -rf` 两次：均为 221 通过、0 失败、0 跳过。
+  - 新增覆盖：子进程为独立解释器且无 `preexec_fn`；两个解析进行中时第三个立即返回“服务繁忙,请稍后重试”且不启动进程，txt 不受限；崩溃、超时、输出不合法后名额释放；接口层名额占满返回 1003 且不入库（第 6 节上传校验）。
+- `d13ea09`
+  - 命令：`mysqltest.sh -rf`：223 通过、0 失败、0 跳过。临时容器已删除。
+  - 命令：`.venv/bin/python -m ruff check --no-cache .`；`.venv/bin/python -m ruff format --no-cache --check .`：通过。
+  - 新增 2 个固定现状的用例（契约 7.10）：损坏的 UTF-8 可能以乱码入库；截断期间新增的轮次不进历史，权限恢复后解除（第 3 节权限规则）。
+- 未覆盖的风险：并发上限按进程计，多 worker 部署会放大；限额内的请求体在返回“服务繁忙”前仍会被完整接收；解析子进程仍无内存上限；未在 Linux、Windows 或安装 wheel 的部署形态上验证。本轮未改前端，未重跑前端检查。
