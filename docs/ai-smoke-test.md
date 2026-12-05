@@ -99,7 +99,57 @@ export LLM_BASE_URL=https://open.bigmodel.cn/api/paas/v4 LLM_MODEL=glm-5.3-flash
 
 说明：全文检索使用两个字符的 ngram，只要问题和某份资料有两个连续字符相同就算命中。换别的问法时，即使资料答不了也可能调用模型，这时应由模型回答“资料中没有相关信息”。
 
-## 4. 清理
+## 4. 通过 ngrok 公网地址用浏览器上传（手动）
+
+**ngrok 是否保留 `Content-Length`：尚未确认，【由人工手动验证】。** 应用会拒绝不带 `Content-Length` 或使用分块传输的上传；如果 ngrok 改写了这个请求头，经公网地址的所有上传都会失败。第 25 步就是判断依据。
+
+前提：本机装有 ngrok 并已登录自己的账号；终端 A 的临时服务按第 0 节启动且 `LLM_API_KEY` 为空。**隧道开启期间，任何拿到地址的人都能用公开的演示密码访问这个临时服务**：只放假资料，不要接共享库或模型密钥，测完立即在终端 C 按 `Ctrl+C`。
+
+终端 C 执行 `ngrok http 8081`。用浏览器打开它给出的 HTTPS 地址加 `/api/test/hello`（出现 ngrok 提示页时点 **Visit Site**），应看到 `"source":"server"`。在同一页面打开开发者工具的控制台，粘贴：
+
+```js
+const login = await (await fetch('/api/auth/login', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ account: '2021002', password: '123456' })
+})).json()
+const token = login.data.token
+
+async function up(file, signedIn = true) {
+  const form = new FormData()
+  form.append('file', file)
+  form.append('visibility', 'public')
+  try {
+    const response = await fetch('/api/kb/documents', {
+      method: 'POST',
+      headers: signedIn ? { Authorization: `Bearer ${token}` } : {},
+      body: form
+    })
+    console.log(response.status, await response.text())
+  } catch (error) {
+    console.log('网络错误', error.message)
+  }
+}
+const small = () => new File(['摄影社公网上传测试。'], '公网测试.txt')
+const huge = () => new File([new Uint8Array(11 * 1024 * 1024)], '超大.txt')
+```
+
+然后逐条执行：
+
+| # | 控制台命令 | 预期 | 实际结果（人工填写） |
+|---|---|---|---|
+| 24 | `await up(small(), false)` | HTTP 401，`code` 401（请求带有长度，进入了鉴权） | |
+| 25 | `await up(small())` | 200，`code` 0。**成功即说明应用收到了合法的 `Content-Length`**；若返回 1003“上传请求必须带有 Content-Length”，说明 ngrok 未保留 | |
+| 26 | `await up(huge())` | 200，`code` 1003“文件不能超过 10MB”；浏览器也可能因连接被提前关闭而打印“网络错误”，请记录实际是哪一种 | |
+| 27 | `await up(huge(), false)` | 同第 26 步（未登录超限请求同样不读请求体） | |
+
+要从磁盘选真实的假文件，执行下面一行后点击页面上出现的选择框：
+
+```js
+document.body.append(Object.assign(document.createElement('input'), { type: 'file', onchange() { up(this.files[0]) } }))
+```
+
+## 5. 清理
 
 终端 A 按 `Ctrl+C`，然后：
 
