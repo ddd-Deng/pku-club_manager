@@ -229,3 +229,41 @@
 ## 阶段 3 计划补充（未开始）
 
 - 上传界面在前端先检查文件大小（≤10MB，即 10485760 字节）和扩展名（pdf、docx、md、txt，不区分大小写），不符合时直接提示、不发请求；**不依赖后端的拒绝提示**。原因：超限时服务器提前关闭连接，浏览器可能只报网络错误。后端校验保持不变。mock 与类型沿用现有契约。
+
+## 阶段 3 · 2026-12-05 · 前端界面
+
+- **任务（原话摘要）**：“阶段 2 审核通过,开始阶段 3:前端界面”：问答面板与全局浮窗并复用于 `/ai`；5000／503 友好提示且保留问题，问答超时大于模型超时；知识库页（中文可见级别、必选无默认、上传前前端预检、隐私提示、admin 用 `/admin/knowledge` 选社团）；admin 的 AI 审计页；mock 与真实信封一致并遵守 `CLAUDE.md`；lint／type-check／build；冒烟文档追加前端手工检查清单；更新 `CLAUDE.md`、README 等与两份记录；不 push／merge／rebase，不重启 Docker、不下载大镜像。
+- **改动与 commit**（`frontend/src/` 除另注明）：
+
+  | commit | 内容 | 主要文件 |
+  |---|---|---|
+  | `614e456` | 状态、预检、错误提示 | `stores/aiChat.ts`、`utils/{kbFile,constants}.ts`、`api/ai.ts`、`mock/handlers/ai.ts`、`frontend/tests/ai-ui.test.mjs`、`frontend/package.json` |
+  | `6997a4e` | 问答面板、`/ai`、浮窗 | `components/ai/{AiChatPanel,AiConversationList,AiFloatingWidget}.vue`、`views/ai/AiQaView.vue`、两个布局、`components/StateBlock.vue` |
+  | `bb373e4` | 知识库页 | `views/admin/{KnowledgeView.vue,AdminConsoleView.vue,components/KnowledgeBasePanel.vue}`、`router/index.ts`、`AdminLayout.vue` |
+  | `6bfd58b` | AI 审计页 | `views/admin/AiAuditView.vue`、`router/index.ts`、`AdminLayout.vue` |
+  | `b0e2099` | Safari 输入法回车 | `components/ai/AiChatPanel.vue` |
+  | `cd2432f` | 说明文档与手工清单 | `CLAUDE.md`、三个 README、`docs/{api,ai-smoke-test,ai-workflow-frontend,backlog,admin-management}.md` |
+
+  未新增依赖。
+
+- **关键决策**：
+  - 问答请求超时沿用 70 秒（模型超时默认 60 秒）。问答失败不走全局弹窗，由面板显示固定文案；只有契约内的“AI 功能暂未启用”及 401／403／1003／1404 的业务提示原样显示。
+  - 仅在发送成功后清空输入框；发送中禁用新建、切换、删除。
+  - 登录 token 变化即清空问答状态并丢弃在途响应，避免换账号后看到上一个账号的对话。
+  - 回答按纯文本渲染，不使用 `v-html`。
+  - 上传后清空可见级别，每次都须重新选择。
+  - `StateBlock` 增加可选的 `emptyText`，默认值不变。
+  - mock 增加仅用于演示的失败触发词“模拟故障”，信封与错误码同真实接口。
+  - admin 的社团下拉复用 12.4 接口（支持按名称搜索）。
+- **自己发现并修正的问题**：引用来源标签在切页过渡中被压缩（禁用过渡）；窄屏历史列表空状态插图被裁切；审计页下拉默认显示“请选择”；macOS Safari 输入法选词回车可能误发送。
+- **实测结论**：真实后端下，浏览器绕过前端预检直接上传 11MB、40MB 文件，得到的是 `Failed to fetch`，读不到 1003 提示（Chrome 无头模式）。
+- **已知限制**：
+  - `/ai` 页面没有 Xmind 网页 7 的“社团文档检索框”，问答也没有限定社团的选择器（接口与 api 函数已具备）。任务清单未列出，未实现，**需决定是否补做**。
+  - 历史截断（契约 7.10）在界面上没有提示。
+  - 问答超过 70 秒时前端报超时，而后端可能随后仍保存该轮；重试会产生重复轮次。若把 `LLM_TIMEOUT_SECONDS` 调到 70 以上须同步调整前端。
+  - 审计页只能按用户 ID、社团 ID 筛选并显示 ID，不显示名称；表格较宽需横向滚动。
+  - 顶部导航与后台侧边栏在窄屏下拥挤（原有布局，本次未改）。
+  - CI 只运行 `test:admin-mock`，不运行新增的 `test:ai-mock`、`test:ai-ui`（未改工作流）。
+- **待人工审核**：阶段 3 全部提交；`docs/ai-smoke-test.md` 第 6 节手工清单尚未由人执行。结论：（由人工填写）
+- **【待确认】**：文档检索框与社团范围选择是否补做；ngrok 是否保留 `Content-Length`；课程服务器反向代理由谁配置；每用户每日提问上限；社团管理者能否查看本社团审计；审计保留期。
+- **没做／没做完**：真实模型未调用；人工点检未进行；未推送、未合并、未改写历史。
