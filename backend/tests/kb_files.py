@@ -1,6 +1,8 @@
 """测试用的假文件内容。"""
 
 import io
+import struct
+import zipfile
 
 from docx import Document
 from pypdf import PdfWriter
@@ -49,3 +51,26 @@ def text_pdf_bytes(text: str) -> bytes:
         start,
     )
     return output
+
+
+def padded_docx_bytes(unzipped_total: int) -> bytes:
+    """解压总量恰为给定字节数的 docx（用全零附件补足，压缩后很小）。"""
+    buffer = io.BytesIO(docx_bytes("演示正文"))
+    with zipfile.ZipFile(buffer) as archive:
+        current = sum(item.file_size for item in archive.infolist())
+    with zipfile.ZipFile(buffer, "a", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("word/media/filler.bin", bytes(unzipped_total - current))
+    return buffer.getvalue()
+
+
+def understated_docx_bytes(member: str = "word/document.xml", claimed: int = 10) -> bytes:
+    """把某个成员在中央目录里声明的解压大小改小。"""
+    data = bytearray(docx_bytes("演示正文" * 200))
+    offset = data.find(b"PK\x01\x02")
+    while offset != -1:
+        name_length = struct.unpack_from("<H", data, offset + 28)[0]
+        if bytes(data[offset + 46 : offset + 46 + name_length]) == member.encode():
+            struct.pack_into("<I", data, offset + 24, claimed)
+            return bytes(data)
+        offset = data.find(b"PK\x01\x02", offset + 4)
+    raise AssertionError(f"docx 中没有 {member}")

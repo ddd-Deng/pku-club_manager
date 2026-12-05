@@ -6,13 +6,20 @@ from app.common import BusinessError
 from app.documents import (
     MAX_BYTES,
     MAX_CHARS,
+    MAX_DOCX_UNZIPPED,
     check_size,
     extension_of,
     extract_text,
     sanitize_filename,
     split_text,
 )
-from tests.kb_files import blank_pdf_bytes, docx_bytes, text_pdf_bytes
+from tests.kb_files import (
+    blank_pdf_bytes,
+    docx_bytes,
+    padded_docx_bytes,
+    text_pdf_bytes,
+    understated_docx_bytes,
+)
 
 
 def rejected(call, *args) -> str:
@@ -98,3 +105,16 @@ def test_chunks_are_about_500_characters_with_50_overlap():
     assert chunks[0] + chunks[1][50:] + chunks[2][50:] == text
     assert split_text("短文本") == ["短文本"]
     assert len(split_text("a" * 500)) == 1
+
+
+def test_docx_unzipped_size_limit():
+    assert MAX_DOCX_UNZIPPED == 50 * 1024 * 1024
+    at_limit = padded_docx_bytes(MAX_DOCX_UNZIPPED)
+    assert extract_text(".docx", at_limit) == "演示正文"
+    bomb = padded_docx_bytes(MAX_DOCX_UNZIPPED + 1)
+    assert len(bomb) < 200_000  # 压缩后远小于上传上限
+    assert "解压后超过 50 MB" in rejected(extract_text, ".docx", bomb)
+
+
+def test_docx_with_understated_size_is_not_expanded_beyond_the_claim():
+    assert "解析失败" in rejected(extract_text, ".docx", understated_docx_bytes())

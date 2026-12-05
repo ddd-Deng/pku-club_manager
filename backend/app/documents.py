@@ -3,6 +3,7 @@
 import io
 import logging
 import unicodedata
+import zipfile
 from pathlib import PurePosixPath
 
 from docx import Document
@@ -14,6 +15,8 @@ from app.common import fail
 EXTENSIONS = (".pdf", ".docx", ".md", ".txt")
 MAX_BYTES = 10 * 1024 * 1024
 MAX_CHARS = 1_000_000
+# docx 是压缩包：限制解压总量，避免很小的文件展开后耗尽内存
+MAX_DOCX_UNZIPPED = 50 * 1024 * 1024
 MAX_NAME = 255
 CHUNK_SIZE = 500
 CHUNK_OVERLAP = 50
@@ -49,6 +52,17 @@ def check_size(data: bytes) -> None:
         fail(1003, "文件不能超过 10MB")
 
 
+def check_docx_size(data: bytes) -> None:
+    """按压缩包目录声明的大小判断，不解压。zipfile 读取时不会超过声明值，少报只会导致校验失败。"""
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            total = sum(item.file_size for item in archive.infolist())
+    except Exception:
+        return  # 不是合法压缩包，由解析步骤统一报错
+    if total > MAX_DOCX_UNZIPPED:
+        fail(1003, "docx 文件解压后超过 50 MB")
+
+
 def _pdf_parts(data: bytes):
     for page in PdfReader(io.BytesIO(data)).pages:
         yield page.extract_text() or ""
@@ -71,6 +85,8 @@ PARSERS = {".pdf": _pdf_parts, ".docx": _docx_parts, ".md": _plain_parts, ".txt"
 
 
 def extract_text(extension: str, data: bytes) -> str:
+    if extension == ".docx":
+        check_docx_size(data)
     parts: list[str] = []
     length = 0
     try:
