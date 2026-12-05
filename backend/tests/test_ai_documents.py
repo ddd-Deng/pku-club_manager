@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -11,7 +12,7 @@ import pytest
 
 from app import documents
 from app.common import BusinessError
-from app.config import Settings
+from app.config import BACKEND_DIR, Settings
 from app.documents import (
     MAX_BYTES,
     MAX_CHARS,
@@ -284,3 +285,13 @@ def test_pdf_parser_does_not_inherit_secrets(monkeypatch):
 
 def test_pdf_environment_allowlist_has_nothing_sensitive():
     assert set(documents.PDF_ENV_ALLOWED) == {"PATH", "SYSTEMROOT", "LD_LIBRARY_PATH"}
+
+
+def test_deployment_notes_match_the_course_server_setup():
+    """docs/deployment-limits.md 写明单 worker、总上限为 2；任一改变须同步文档。"""
+    root = BACKEND_DIR.parent
+    supervisor = (root / "scripts/server_web.py").read_text(encoding="utf-8")
+    assert re.search(r'"--workers",\s+"1",', supervisor)
+    notes = (root / "docs/deployment-limits.md").read_text(encoding="utf-8")
+    assert f"每个进程同时最多解析 {documents.PDF_MAX_CONCURRENT} 个" in notes
+    assert "`--workers 1`" in notes and "没有内存上限" in notes
