@@ -1,0 +1,110 @@
+# AI 知识库与问答：手动冒烟测试
+
+只用假账号和假资料。全程使用临时 MySQL 容器，**不连接本机 `.env` 里的数据库，也不连接共享开发库**。阶段 3 之前没有界面，用 `curl` 操作。
+
+## 0. 启动临时环境
+
+终端 A，从仓库根目录开始（需要 Docker 运行，本机已有 `mysql:8.4.11` 镜像，`backend/.venv` 已安装依赖）。macOS 默认的 zsh 请先在两个终端各执行一次 `setopt interactivecomments`，否则行尾注释会报错。
+
+```bash
+cd backend
+export MYSQL_ROOT_PASSWORD="$(openssl rand -hex 16)" MYSQL_PASSWORD="$(openssl rand -hex 16)"
+docker run -d --name campus-club-ai-smoke -p 127.0.0.1:3307:3306 --tmpfs /var/lib/mysql \
+  -e MYSQL_ROOT_PASSWORD -e MYSQL_PASSWORD -e MYSQL_USER=ci -e MYSQL_DATABASE=campus_club_test mysql:8.4.11
+until docker exec campus-club-ai-smoke sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -h127.0.0.1 -uci -e "SELECT 1" campus_club_test' >/dev/null 2>&1; do sleep 2; done
+export DATABASE_URL="mysql+pymysql://ci:${MYSQL_PASSWORD}@127.0.0.1:3307/campus_club_test?charset=utf8mb4"
+export TOKEN_SECRET="$(openssl rand -hex 32)"
+export LLM_API_KEY=""   # 第一部分：不启用 AI；环境变量优先于 .env
+case "$DATABASE_URL" in
+  *@127.0.0.1:3307/campus_club_test*) .venv/bin/alembic -c alembic.ini upgrade head && .venv/bin/python -m app.seed ;;
+  *) echo "停止：DATABASE_URL 不是临时库" ;;
+esac
+.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8081
+```
+
+## 1. 准备账号和资料
+
+终端 B：
+
+```bash
+B=http://127.0.0.1:8081
+token() { curl -s $B/api/auth/login -H 'Content-Type: application/json' \
+  -d "{\"account\":\"$1\",\"password\":\"123456\"}" | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["token"])'; }
+S=$(token 2024001)   # 学生 林晓，开始时不是任何社团成员
+O=$(token 2021002)   # 摄影社（c-1）社长 陈光影
+A=$(token admin)     # 系统管理员
+
+D=$(mktemp -d)
+printf '摄影社例会通知：每周三 19:00 在活动中心 305 举行。\n' > "$D/例会通知.txt"
+printf '# 器材借用办法\n借用相机需提前一天登记。\n' > "$D/器材借用.md"
+printf '社长交接清单：公章存放在 B12 号柜。\n' > "$D/交接清单.txt"
+
+up() { local extra=(); [ -n "$4" ] && extra=(-F "clubId=$4")
+  curl -s -w '  [HTTP %{http_code}]\n' $B/api/kb/documents -H "Authorization: Bearer $1" -F "file=@$2" -F "visibility=$3" "${extra[@]}"; }
+get() { curl -s -w '  [HTTP %{http_code}]\n' -H "Authorization: Bearer $1" "$B$2"; }
+find_doc() { curl -s -G -w '  [HTTP %{http_code}]\n' -H "Authorization: Bearer $1" $B/api/ai/documents/search --data-urlencode "keyword=$2"; }
+ask() { curl -s -w '  [HTTP %{http_code}]\n' -H "Authorization: Bearer $1" -H 'Content-Type: application/json' $B/api/ai/chat -d "$2"; }
+```
+
+## 2. 第一部分：不需要模型密钥
+
+| # | 命令 | 预期 |
+|---|---|---|
+| 1 | `up "$O" "$D/例会通知.txt" public`<br>`up "$O" "$D/器材借用.md" member`<br>`up "$O" "$D/交接清单.txt" manager` | 三次均 HTTP 200，`code` 0，返回元数据，不含正文 |
+| 2 | `up "$S" "$D/例会通知.txt" public` | HTTP 403，`code` 403 |
+| 3 | `up "$O" "$D/例会通知.txt" public c-2` | HTTP 403 |
+| 4 | `up "$O" "$D/例会通知.txt" secret` | HTTP 200，`code` 1003 |
+| 5 | `get "$S" /api/kb/documents` | `total` 1，只有例会通知 |
+| 6 | `get "$O" /api/kb/documents` 和 `get "$A" /api/kb/documents` | 均 `total` 3 |
+| 7 | `find_doc "$S" 公章`<br>`find_doc "$A" 公章` | `data` 为 `[]`（admin 检索没有特权） |
+| 8 | `find_doc "$O" 公章` | 返回交接清单 |
+| 9 | `find_doc "$S" 器材借用` | `[]` |
+| 10 | 让学生入社（见下方命令），再执行第 9 步 | 返回器材借用；`find_doc "$S" 公章` 仍为 `[]` |
+| 11 | `ask "$S" '{"question":"例会什么时候举行"}'` | HTTP 503，`code` 5000，“AI 功能暂未启用” |
+| 12 | `get "$S" /api/ai/conversations` | `total` 0（失败不保存） |
+| 13 | `get "$S" /api/admin/ai/audit-logs` | HTTP 403 |
+| 14 | `get "$A" "/api/admin/ai/audit-logs?pageSize=100"` | 有 `kb_upload` 的 `ok` 与 `denied`、`search` 的 `ok` 与 `no_hit`、`chat` 的 `error`（`errorCode` 5000，`model` null）；没有任何问题或资料文字。第 4 步的参数错误不记审计 |
+
+第 10 步的入社命令：
+
+```bash
+APP=$(curl -s $B/api/clubs/c-1/applications -H "Authorization: Bearer $S" -H 'Content-Type: application/json' \
+  -d '{"message":"冒烟测试"}' | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["id"])')
+curl -s -X PUT $B/api/clubs/c-1/applications/$APP -H "Authorization: Bearer $O" -H 'Content-Type: application/json' -d '{"action":"approve"}'
+```
+
+## 3. 第二部分：接真实模型（可选，会消耗你的额度）
+
+问题和上面的**假资料**会发送给你配置的模型平台。在终端 A 按 `Ctrl+C` 停止服务，然后设置密钥并重启。下面的写法不会把密钥显示在屏幕或命令历史里：
+
+```bash
+printf 'LLM API key: '; read -rs LLM_API_KEY; echo; export LLM_API_KEY
+export LLM_BASE_URL=https://open.bigmodel.cn/api/paas/v4 LLM_MODEL=glm-5.3-flash LLM_REASONING_EFFORT=low
+.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8081
+```
+
+模型的措辞每次不同，只核对要点。终端 B 沿用原来的变量。
+
+| # | 命令 | 预期 |
+|---|---|---|
+| 15 | `ask "$S" '{"question":"例会什么时候举行"}'` | 回答提到周三 19:00；`references` 含例会通知；记下 `conversationId` |
+| 16 | `ask "$S" '{"question":"公章放在哪里"}'` | `answer` 恰为“资料中没有相关信息”，`references` 为 `[]`（学生看不到交接清单，未调用模型） |
+| 17 | `ask "$A" '{"question":"公章放在哪里"}'` | 同上 |
+| 18 | `ask "$O" '{"question":"公章放在哪里"}'` | 回答提到 B12；`references` 含交接清单 |
+| 19 | `ask "$S" '{"question":"例会在哪个房间","conversationId":"<第15步的id>"}'` | 回答提到 305；`conversationId` 不变 |
+| 20 | `get "$A" /api/ai/conversations/<第15步的id>` | HTTP 200，`code` 1404，“对话不存在” |
+| 21 | `get "$S" /api/ai/conversations/<第15步的id>` | 能看到 4 条消息，不含任何思考内容 |
+| 22 | 删除例会通知：`curl -s -X DELETE $B/api/kb/documents/<id> -H "Authorization: Bearer $O"`，再执行 `find_doc "$S" 例会通知` | `[]` |
+| 23 | `get "$A" "/api/admin/ai/audit-logs?action=chat"` | 有 `ok`（带 token 数和模型名）、`no_hit`（`model` null） |
+
+说明：全文检索使用两个字符的 ngram，只要问题和某份资料有两个连续字符相同就算命中。换别的问法时，即使资料答不了也可能调用模型，这时应由模型回答“资料中没有相关信息”。
+
+## 4. 清理
+
+终端 A 按 `Ctrl+C`，然后：
+
+```bash
+docker rm -f -v campus-club-ai-smoke
+unset LLM_API_KEY DATABASE_URL TOKEN_SECRET MYSQL_ROOT_PASSWORD MYSQL_PASSWORD
+rm -rf "$D"   # 在终端 B 执行
+```
