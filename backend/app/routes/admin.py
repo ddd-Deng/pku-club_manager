@@ -1,13 +1,16 @@
+from datetime import UTC
 from typing import Literal
 
 from fastapi import APIRouter, Query
+from pydantic import AwareDatetime
 from sqlalchemy import or_, select
 
+from app.audit import Action, Status
 from app.common import fail, iso, ok, page_result, utcnow
-from app.models import Application, Club, Member, Notification, User
+from app.models import AiAuditLog, Application, Club, Member, Notification, User
 from app.schemas import AccountStatusPayload, AdminProfilePayload, PresidentPayload
 from app.security import AdminUser, Db, revoke_user_sessions
-from app.serializers import user_data
+from app.serializers import audit_data, user_data
 
 router = APIRouter(prefix="/api/admin", tags=["系统管理员"])
 
@@ -199,3 +202,34 @@ def appoint(club_id: str, payload: PresidentPayload, db: Db, admin: AdminUser):
     revoke_user_sessions(db, candidate.id)
     db.flush()
     return ok(club_data(db, club))
+
+
+def naive_utc(value):
+    return value.astimezone(UTC).replace(tzinfo=None)
+
+
+@router.get("/ai/audit-logs")
+def audit_logs(
+    db: Db,
+    admin: AdminUser,
+    userId: str = Query("", max_length=36),
+    clubId: str = Query("", max_length=36),
+    action: Action | None = None,
+    status: Status | None = None,
+    start: AwareDatetime | None = Query(None, alias="from"),
+    end: AwareDatetime | None = Query(None, alias="to"),
+    page: int = Query(1, ge=1),
+    pageSize: int = Query(10, ge=1, le=100),
+):
+    """只读。审计记录没有任何修改或删除接口。"""
+    filters = [
+        (userId, lambda: AiAuditLog.user_id == userId),
+        (clubId, lambda: AiAuditLog.club_id == clubId),
+        (action, lambda: AiAuditLog.action == action),
+        (status, lambda: AiAuditLog.status == status),
+        (start, lambda: AiAuditLog.created_at >= naive_utc(start)),
+        (end, lambda: AiAuditLog.created_at <= naive_utc(end)),
+    ]
+    query = select(AiAuditLog).where(*(condition() for value, condition in filters if value))
+    query = query.order_by(AiAuditLog.created_at.desc(), AiAuditLog.id)
+    return ok(page_result(db, query, page, pageSize, audit_data))

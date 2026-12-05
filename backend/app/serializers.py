@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from app.common import iso, plain_text
 from app.models import (
     Activity,
+    AiAuditLog,
     AiConversation,
     AiMessage,
     Application,
@@ -216,5 +217,25 @@ def message_data(item: AiMessage) -> dict:
         "role": item.role,
         "content": item.content,
         "references": item.refs,
+        "createdAt": iso(item.created_at),
+    }
+
+
+def audit_data(item: AiAuditLog) -> dict:
+    return {
+        "id": item.id,
+        "userId": item.user_id,
+        "clubId": item.club_id,
+        "conversationId": item.conversation_id,
+        "action": item.action,
+        "status": item.status,
+        "errorCode": item.error_code,
+        "hitCount": item.hit_count,
+        "refDocIds": item.ref_doc_ids,
+        "questionLength": item.question_length,
+        "model": item.model,
+        "latencyMs": item.latency_ms,
+        "promptTokens": item.prompt_tokens,
+        "completionTokens": item.completion_tokens,
         "createdAt": iso(item.created_at),
     }

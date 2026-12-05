@@ -1,11 +1,15 @@
 """社团知识库文档接口。上传与删除自行管理事务，解析文件时不占用数据库事务。"""
 
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Annotated
 
 from fastapi import APIRouter, File, Form, Query, Request, UploadFile
 from sqlalchemy import delete, select
 
-from app.common import fail, ok, page_result, utcnow
+from app import audit
+from app.common import BusinessError, fail, ok, page_result, utcnow
 from app.documents import (
     MAX_BYTES,
     check_size,
@@ -33,6 +37,23 @@ def target_club(user: User, requested: str) -> str:
     return ""
 
 
+@contextmanager
+def audited_denial(sessions, action: audit.Action, who: dict) -> Iterator[None]:
+    """管理权限被拒绝（403）时记录 denied；who 由调用块填入 user_id 与 club_id。"""
+    try:
+        yield
+    except BusinessError as error:
+        if error.code == 403 and "user_id" in who:
+            audit.record(
+                sessions,
+                user_id=who["user_id"],
+                action=action,
+                status="denied",
+                club_id=audit.existing_club_id(sessions, who.get("club_id")),
+            )
+        raise
+
+
 @router.post("/documents")
 def upload_document(
     request: Request,
@@ -40,9 +61,10 @@ def upload_document(
     visibility: Annotated[str, Form()] = "",
     clubId: Annotated[str, Form(max_length=36)] = "",
 ):
-    sessions = request.app.state.sessions
-    with sessions.begin() as db:
+    sessions, started, who = request.app.state.sessions, time.monotonic(), {}
+    with audited_denial(sessions, "kb_upload", who), sessions.begin() as db:
         user = authenticate(request, db)
+        who.update(user_id=user.id, club_id=clubId.strip() or user.club_id)
         club_id = target_club(user, clubId.strip())
         managed_club(db, user, club_id)
 
@@ -56,8 +78,9 @@ def upload_document(
     check_size(data)
     pieces = split_text(extract_text(extension, data))
 
-    with sessions.begin() as db:
+    with audited_denial(sessions, "kb_upload", who), sessions.begin() as db:
         user = authenticate(request, db)
+        who.update(club_id=club_id)
         managed_club(db, user, club_id, lock=True)  # 解析期间权限可能已变化
         document = KbDocument(
             club_id=club_id,
@@ -81,6 +104,16 @@ def upload_document(
         )
         db.flush()
         result = kb_document_data(db, document)
+    # 业务事务提交成功后才记 ok
+    audit.record(
+        sessions,
+        user_id=who["user_id"],
+        action="kb_upload",
+        status="ok",
+        club_id=club_id,
+        ref_doc_ids=[result["id"]],
+        latency_ms=audit.elapsed_ms(started),
+    )
     return ok(result)
 
 
@@ -101,8 +134,10 @@ def list_documents(
 
 @router.delete("/documents/{document_id}")
 def delete_document(document_id: str, request: Request):
-    with request.app.state.sessions.begin() as db:
+    sessions, started, who = request.app.state.sessions, time.monotonic(), {}
+    with audited_denial(sessions, "kb_delete", who), sessions.begin() as db:
         user = authenticate(request, db)
+        who.update(user_id=user.id)
         document = db.scalar(
             select(KbDocument)
             .where(KbDocument.id == document_id, KbDocument.deleted_at.is_(None))
@@ -110,7 +145,17 @@ def delete_document(document_id: str, request: Request):
         )
         if document is None:
             fail(1404, "文档不存在")
+        who.update(club_id=document.club_id)
         managed_club(db, user, document.club_id)
         document.deleted_at = utcnow()
         db.execute(delete(KbChunk).where(KbChunk.document_id == document.id))
+    audit.record(
+        sessions,
+        user_id=who["user_id"],
+        action="kb_delete",
+        status="ok",
+        club_id=who["club_id"],
+        ref_doc_ids=[document_id],
+        latency_ms=audit.elapsed_ms(started),
+    )
     return ok()

@@ -26,18 +26,19 @@ class NoDatabaseSessions:
         yield Session()
 
 
-def test_openapi_has_exactly_54_operations():
+def test_openapi_has_exactly_55_operations():
     schema = create_app().openapi()
     assert (
         sum(
             len(set(value) & {"get", "post", "put", "delete"}) for value in schema["paths"].values()
         )
-        == 54
+        == 55
     )
     assert "/api/clubs/{club_id}/recruitments" in schema["paths"]
     assert "/api/admin/clubs/{club_id}/president" in schema["paths"]
     assert "/api/venue-reservations" in schema["paths"]
     assert "/api/ai/chat" in schema["paths"]
+    assert set(schema["paths"]["/api/admin/ai/audit-logs"]) == {"get"}
     assert "/api/kb/documents/{document_id}" in schema["paths"]
     assert "/api/auth/password/forgot" not in schema["paths"]
     body = schema["components"]["schemas"]["ActivityPayload"]

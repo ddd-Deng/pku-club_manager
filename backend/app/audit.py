@@ -2,12 +2,13 @@
 
 import logging
 import re
+import time
 from collections.abc import Iterable
 from typing import Literal
 
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.models import AiAuditLog
+from app.models import AiAuditLog, Club
 
 logger = logging.getLogger(__name__)
 
@@ -19,6 +20,23 @@ ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,36}")
 def safe_id(value: str | None) -> str | None:
     """club_id 等可能来自请求；不像 id 的值一律丢弃，避免把任意文本写进审计表。"""
     return value if value and ID_PATTERN.fullmatch(value) else None
+
+
+def elapsed_ms(started: float) -> int:
+    """started 为 time.monotonic() 的取值。"""
+    return int((time.monotonic() - started) * 1000)
+
+
+def existing_club_id(sessions: sessionmaker[Session], club_id: str | None) -> str | None:
+    """越权请求中的 clubId 由调用者任意填写；只有确实存在的社团 id 才记录。"""
+    if not safe_id(club_id):
+        return None
+    try:
+        with sessions() as db:
+            return db.get(Club, club_id) and club_id
+    except Exception as exc:
+        logger.error("审计写入失败：%s", type(exc).__name__)
+        return None
 
 
 def record(
