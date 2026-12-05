@@ -89,3 +89,42 @@
 - **改动文件与 commit**：`9c0e7db`：`backend/tests/test_ai_permissions.py`；`bf303f3`：`docs/api.md`、`backend/tests/test_ai_api.py`。`permissions.py` 本次未改。
 - **待人工审核**：状态码改动；`audit.py`。结论：（由人工填写）
 - **没做／没做完**：阶段 2 未开始。
+
+## 阶段 2 · 2026-12-05 · 上传解析切片、检索、模型调用层、接口与审计
+
+- **任务（原话摘要）**：“状态码改动确认……开始阶段 2”。要求按“依赖与配置 → 解析切片 → 检索 → llm_client 与提示词 → 接口 → 审计”小步提交并附测试；检索必须使用 `chunk_filter`；不读取 `reasoning_content`；pytest 不联网；审计只传 id、数字、枚举；超出契约先询问；不 push／merge／rebase。
+- **改动与 commit**：
+
+  | commit | 内容 | 文件（`backend/`） |
+  |---|---|---|
+  | `eccd6e8` | 依赖、配置项、禁止测试联网 | `pyproject.toml`、`requirements.lock.txt`、`.env.example`、`app/config.py`、`tests/conftest.py`、`tests/test_ai_config.py` |
+  | `29a3f83` | 校验、解析、切片 | `app/documents.py`、`tests/kb_files.py`、`tests/test_ai_documents.py` |
+  | `46c9cb7` | 检索 | `app/retrieval.py`、`app/permissions.py`、`tests/kb_data.py`、`tests/test_ai_retrieval.py`、`tests/test_ai_api.py` |
+  | `040a32e` | 模型调用层与提示词 | `app/llm_client.py`、`app/prompts.py`、`tests/fake_llm.py`、`tests/test_ai_llm.py` |
+  | `d5a6b7a` | 知识库与 AI 接口 | `app/routes/{kb,ai}.py`、`app/{main,security,schemas,serializers}.py`、`tests/test_ai_api.py`、`tests/test_ai_audit_api.py`、`tests/test_http.py` |
+  | `fbf9db4` | 审计接入与查询接口 | `app/audit.py`、`app/routes/{kb,ai,admin}.py`、`app/serializers.py`、`tests/test_ai_audit_api.py`、`tests/test_http.py` |
+  | `e631272` | 契约实现状态、冒烟步骤 | `docs/api.md`、`docs/ai-smoke-test.md` |
+
+- **新增依赖及理由**：`pypdf`（提取 pdf 文字）；`python-docx`（读取 docx，连带 `lxml`）；`python-multipart`（FastAPI 接收上传所需）；`httpx`（调用模型，由开发依赖改为运行依赖）。未使用 openai SDK。
+- **关键决策**：
+  - 上传、删除、问答、对话删除自行管理事务：解析文件和调用模型时不持有事务；成功的审计在业务提交之后写入。
+  - `chunk_filter` 的软删除子查询改用别名，使其在已关联 `KbDocument` 的查询中仍然成立；新增 `document_filter` 供标题检索和历史引用校验使用（admin 无例外）。
+  - 检索接口保留可替换签名（`Retriever`）。全文无命中时对整句做转义后的 `LIKE`。
+  - 越权审计中的 `clubId` 只有确实存在的社团才记录，避免写入请求中的任意字符串。
+  - 文本文件只按 UTF-8 解析。放弃：回退到 GB18030（几乎能解码任意字节，会把乱码入库）。
+- **审计调用点**（均只传 id、数字、枚举，`model` 取自服务端配置）：
+  1. `routes/kb.py` `audited_denial`：`kb_upload`／`kb_delete` 的 `denied`
+  2. `routes/kb.py` `upload_document`：`kb_upload` `ok`
+  3. `routes/kb.py` `delete_document`：`kb_delete` `ok`
+  4. `routes/ai.py` `chat` 未配置密钥：`chat` `error` 5000
+  5. `routes/ai.py` `chat` 内部 `log`：模型失败 `error` 5000；保存时业务错误（如对话已被删除）`error`；成功 `ok`／无命中 `no_hit`
+  6. `routes/ai.py` `search_knowledge`：`search` `ok`／`no_hit`
+  7. `routes/ai.py` `delete_conversation`：`conversation_delete` `ok`
+  - 不记审计：参数错误（1003）、不存在（1404）、未登录（401）、审计接口自身的 403。
+- **自己发现并修正的问题**：问答最初用 `except Exception` 包住模型调用，会把程序缺陷伪装成服务不可用，提交前改为只捕获 `LLMError`；冒烟文档中两处写法在 zsh 下出错（可选参数不分词、行尾注释），执行前改正。
+- **发现但未处理（超出现行契约，待人工决定）**：
+  1. 历史过滤按契约只丢弃引用了无权文档的轮次；其后的轮次若复述过该内容且未引用该文档，仍会发给模型。建议：从第一个被丢弃的轮次起，之后的历史全部丢弃。
+  2. docx 是压缩包，没有解压后大小上限；有上传权限者可用高压缩比文件占用大量内存。建议：解压总大小超过固定上限时返回 1003。
+- **待人工审核：权限相关代码**。本阶段改动了 `permissions.py`，新增 `retrieval.py`、`routes/kb.py`、`routes/ai.py`、审计接入与 `security.authenticate`。合并到 `main` 之前须人工审查，AI 不自行合并。结论：（由人工填写）
+- **【待确认】**：上线前的每用户每日提问上限；社团管理者能否查看本社团审计；审计保留期。
+- **没做／没做完**：界面（阶段 3）；`CLAUDE.md`、README、`ai-workflow-frontend.md` 等说明更新（阶段 4）；未用真实模型验证；未推送、未合并、未改写历史。
