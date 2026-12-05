@@ -197,3 +197,10 @@ def test_only_the_last_citation_line_counts():
 
 def test_answer_that_is_only_a_citation_line_becomes_empty():
     assert split_citation("引用:[1]", 3) == ("", [1])
+
+
+def test_prompt_asks_for_simplified_chinese_plain_text():
+    for rule in ("简体中文", "纯文本", "不使用 Markdown 符号"):
+        assert rule in SYSTEM_PROMPT
+    # 提示词自身不以 Markdown 举例
+    assert "**" not in SYSTEM_PROMPT and "```" not in SYSTEM_PROMPT
