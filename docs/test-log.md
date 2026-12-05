@@ -65,3 +65,16 @@ docker rm -f -v campus-club-ai-test
 - MySQL 仅在 8.4.11 上验证；CI 使用的是 `mysql:8.4` 标签。
 - `request.ts` 保留非 2xx 响应业务码的改动没有自动化用例。
 - 本阶段没有界面改动，未做浏览器手工点检。
+
+## 2026-12-05 · 阶段 1 审查修订（`d582276`）
+
+- 命令：`mysqltest.sh -rf tests/test_ai_permissions.py`（只加测试、未改实现）
+  - 结果：19 通过、3 失败：`test_duplicate_member_rows_take_highest_level_in_any_order[roles0]`、同名用例 `[roles2]`、`test_soft_deleted_document_is_not_retrievable_even_with_chunks`。
+  - 原因：同社团多行成员记录时后者覆盖前者；`chunk_filter` 未检查文档是否软删除。
+  - 修复：取最大级别；过滤条件关联 `KbDocument.deleted_at IS NULL`。
+- 命令：修复后 `mysqltest.sh -rf`（全部后端测试，提交前运行）
+  - 结果：73 通过、0 失败、27 跳过（阶段 2 骨架）。临时容器已删除。
+- 命令：`.venv/bin/python -m ruff check --no-cache .`；`.venv/bin/python -m ruff format --no-cache --check .`
+  - 结果：通过。
+- 新增 9 个用例（第 3 节权限规则）：重复成员记录取最高级别（3 个顺序）；`fail` 抛异常；`require_club` 缺失社团 1404；软删除文档的残留片段不可检索；被移除的 member／officer 只剩 public（2 个）；被拒绝的申请人只剩 public。
+- 未覆盖的风险：片段的 `visibility` 与文档不一致时以片段为准，目前没有修改可见级别的接口，也没有一致性约束；阶段 2 的检索是否确实使用 `chunk_filter` 尚待接口测试。本次仅改后端，未重跑前端检查。
