@@ -6,12 +6,13 @@ import { useUserStore } from '@/stores/user'
 import ActivityManager from './components/ActivityManager.vue'
 import ApplicationReviewPanel from './components/ApplicationReviewPanel.vue'
 import ClubProfileForm from './components/ClubProfileForm.vue'
+import KnowledgeBasePanel from './components/KnowledgeBasePanel.vue'
 import MemberManager from './components/MemberManager.vue'
 import VenueReservationPanel from './components/VenueReservationPanel.vue'
 
 /**
  * 管理后台容器（OOD：单一职责）
- * 只负责：标签切换 + 确定"当前管理的社团" + 分发到五个业务子组件。
+ * 只负责：标签切换 + 确定"当前管理的社团" + 分发到六个业务子组件。
  * 各分区的数据加载与业务逻辑都在子组件内完成（见 docs/phase2-design.md §3 类图）。
  *
  * 范围说明（组内决定）：「管理社团」仅面向社长本人所属社团；
@@ -48,8 +49,8 @@ const clubName = ref('')
       <el-tab-pane label="场地物资预约" name="venue">
         <VenueReservationPanel />
       </el-tab-pane>
-      <el-tab-pane label="社团知识库上传" name="kb" disabled>
-        <p class="admin-console__placeholder">本阶段范围外，保留占位（见 backlog ID 15）。</p>
+      <el-tab-pane label="知识库" name="kb" lazy>
+        <KnowledgeBasePanel :club-id="managedClubId" />
       </el-tab-pane>
     </el-tabs>
   </el-card>
@@ -71,11 +72,5 @@ const clubName = ref('')
   margin: 0;
   font-size: 18px;
   font-weight: 600;
-}
-
-.admin-console__placeholder {
-  margin: 24px 0;
-  text-align: center;
-  color: var(--app-color-text-placeholder);
 }
 </style>
