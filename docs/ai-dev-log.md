@@ -36,3 +36,27 @@
 - **核对 Q12 的结果**：现有代码中 1003 返回 HTTP 200；5000 返回 HTTP 503（数据库不可用）或 500（未捕获异常）；1404 多数返回 HTTP 200，管理员接口返回 404。据此，AI 服务不可用定为 HTTP 503 + 5000（阶段 0 的建议是 HTTP 200，已按现有惯例改正）。
 - **待人工审核：权限相关代码**。合并到 `main` 之前须由人工审查，AI 不自行合并。结论：（由人工填写）
 - **【待确认】**：上线前需要先做每用户每日提问上限；社团管理者能否查看本社团审计（先按不能）；审计保留期（先不清理）。
+
+## 阶段 1 · 2026-12-05 · 契约、迁移、权限函数、审计函数、测试骨架
+
+- **任务（原话摘要）**：“契约 + 迁移 + 权限函数 + 审计函数 + 测试用例骨架”，并按阶段 0 答复和四级可见级别调整；Q5 要求契约、类型、api、mock 一并提交。
+- **方案与关键决策**：
+  - 权限集中在 `permissions.py`：`allowed_scope` 只依据成员记录和社长归属；检索用 `chunk_filter`。admin 的元数据列表例外单独写成 `document_list_filter`，避免例外渗入检索。放弃：在 `Scope` 里给 admin 设全局高级别。
+  - `audit.record` 用独立会话提交；`club_id` 等只接受 id 形式的值。该校验挡住中文和长文本，但挡不住 36 个字符以内的字母数字串。
+  - 审计表只对 `user_id` 建外键，社团或对话删除后记录保留。
+  - 消息表增加 `seq` 序号列，不依赖时间排序。
+  - AI 服务异常用 HTTP 503 + 5000，沿用现有“服务暂不可用”惯例。
+- **契约中由 AI 补定、需确认的细节**：上传时 `visibility` 必填、无默认值；clubAdmin 传其他社团 `clubId` 返回 403；未配置密钥时即使无命中也返回 5000；返回 5000 时不保存问题和对话；对话标题取首问前 30 字；创建时未限定社团的对话续聊不得再传 `clubId`；检索关键词上限 200 字。
+- **改动文件与 commit**：
+  - `23f373f`：`docs/api.md`、`frontend/` 的 `types/ai.ts`、`api/{ai,kb,audit,request}.ts`、`mock/{db,index}.ts`、`mock/handlers/{ai,misc}.ts`、`tests/ai-mock.test.mjs`、`package.json`
+  - `16ed79a`：`models.py`、`migrations/versions/0004_ai_knowledge.py`、`tests/test_contract.py`、`tests/test_ai_migration.py`
+  - `ae70f4b`：`permissions.py`、`tests/test_ai_permissions.py`
+  - `c130f23`：`audit.py`、`tests/test_ai_audit.py`
+  - `b1fc601`：`tests/test_ai_api.py`（骨架）
+- **自己发现并修正的问题**：
+  - 前端请求层在非 2xx 时用 HTTP 状态码覆盖业务码，503 + 5000 会变成 503；已改为保留业务码。
+  - 阶段 0 建议的 AI 错误 HTTP 200 与现有惯例不符，已按代码改正。
+- **环境操作**：启动并重启过一次 Docker Desktop（当时没有运行中的容器）；`mysql:8.4` 拉取失败，改用 `mysql:8.4.11`。临时容器每次测试后删除，镜像保留在本机；Docker Desktop 保持运行。
+- **待人工审核：权限相关代码**（`permissions.py`、`tests/test_ai_permissions.py`、`audit.py`、契约 7.0）。合并到 `main` 之前须由人工审查，AI 不自行合并。结论：（由人工填写）
+- **【待确认】**：上线前的每用户每日提问上限；社团管理者能否查看本社团审计；审计保留期。
+- **没做／没做完**：后端 AI 接口、上传解析、检索、`llm_client`、新依赖、`.env.example` 配置项（阶段 2）；界面（阶段 3）；`CLAUDE.md` 等说明文档更新（阶段 4）。未推送、未合并。

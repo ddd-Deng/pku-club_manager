@@ -1,0 +1,67 @@
+# 测试记录（AI 知识库 + RAG 问答）
+
+所有账号和数据均为测试夹具中的假数据。
+
+## MySQL 测试运行方式
+
+下文 `mysqltest.sh` 是会话临时目录中的脚本（未入库），等价步骤如下；两个密码在运行时随机生成，只经环境变量传递：
+
+```bash
+export MYSQL_ROOT_PASSWORD="$(openssl rand -hex 24)" MYSQL_PASSWORD="$(openssl rand -hex 24)"
+docker run -d --name campus-club-ai-test -p 127.0.0.1:3307:3306 --tmpfs /var/lib/mysql \
+  -e MYSQL_ROOT_PASSWORD -e MYSQL_PASSWORD -e MYSQL_USER=ci -e MYSQL_DATABASE=campus_club_test mysql:8.4.11
+# 等待可连接后，在 backend/ 中：
+export TEST_DATABASE_URL="mysql+pymysql://ci:${MYSQL_PASSWORD}@127.0.0.1:3307/campus_club_test?charset=utf8mb4"
+export DATABASE_URL="$TEST_DATABASE_URL" TOKEN_SECRET="$(openssl rand -hex 32)" PYTHONDONTWRITEBYTECODE=1
+.venv/bin/python -m pytest -q -p no:cacheprovider -rf
+docker rm -f -v campus-club-ai-test
+```
+
+## 2026-12-05 · 阶段 1 · 改动前基线（`d7c2f17`）
+
+- 命令（`backend/`，环境变量 `DATABASE_URL`、`TOKEN_SECRET` 设为占位假值）：
+  `.venv/bin/python -m pytest -q -p no:cacheprovider`；`.venv/bin/python -m ruff check --no-cache .`；`.venv/bin/python -m ruff format --no-cache --check .`
+- 结果：pytest 27 通过、0 失败、17 跳过（未配置测试库）；Ruff 检查与格式检查通过。
+- 命令（`frontend/`）：`npm run lint`；`npm run type-check`；`npm run test:admin-mock`
+- 结果：lint、类型检查无报错；mock 测试 4 通过、0 失败。
+
+## 2026-12-05 · 阶段 1 · 契约与前端数据层（`23f373f`）
+
+- 命令（`frontend/`）：`npm run lint`；`npm run type-check`；`npm run test:admin-mock`；`npm run test:ai-mock`；`npm run build`；`npx vite --port 5199 --strictPort` 后用 `curl` 请求首页
+- 结果：lint、类型检查无报错；admin mock 4 通过、ai mock 3 通过、0 失败；构建成功（保留原有大包提示）；开发服务器返回 HTTP 200。
+- 新增用例（`frontend/tests/ai-mock.test.mjs`）：四级可见范围且 admin 无额外检索权限；admin 查看全部元数据并可上传、学生上传被拒并记 `denied`；对话仅创建者可见、审计仅 admin 可查且不含问题文本（对应第 3 节权限与对话隔离）。这些只验证 mock，不能代表真实后端。
+
+## 2026-12-05 · 阶段 1 · 数据库环境准备中的失败
+
+| 命令 | 结果与处理 |
+|---|---|
+| `docker pull -q mysql:8.4` | 失败：写入时 input/output error；当时数据盘仅剩约 117 MiB。磁盘腾出空间后继续 |
+| 同上 | 失败：Docker 守护进程未运行。用 `open -a Docker` 启动 |
+| 同上 | 失败：下载中断（EOF） |
+| 同上，连续 3 次，`docker desktop restart` 后再 1 次 | 失败：同一镜像层校验和不匹配（推测为此前写盘失败留下的损坏缓存，未证实） |
+| `docker pull -q mysql:8.4.11` | 成功。与共享开发库版本一致 |
+
+## 2026-12-05 · 阶段 1 · 后端迁移、权限与审计（`16ed79a`、`ae70f4b`、`c130f23`、`b1fc601`；运行时尚未提交，内容相同）
+
+- 命令（`backend/`，不配置测试库，占位假值）：`.venv/bin/python -m pytest -q -p no:cacheprovider`
+  - 结果：31 通过、0 失败、59 跳过。
+- 命令：`mysqltest.sh -rf`（见上）
+  - 第一次：63 通过、0 失败、27 跳过。
+  - 增加模型与迁移一致性用例后重跑：64 通过、0 失败、27 跳过。容器已删除。
+- 27 个跳过项全部是 `tests/test_ai_api.py` 的阶段 2 骨架，**尚未实现，不算通过**。
+- 命令：`.venv/bin/python -m ruff check --no-cache .`；`.venv/bin/python -m ruff format --no-cache --check .`
+  - 结果：通过。首次执行 `ruff format` 时自动重排过 1 个文件。
+- 新增用例与覆盖规则（第 3 节及阶段 0 答复）：
+  - `test_ai_permissions.py`：四级范围矩阵（非成员只到 public；member 看不到 officer／manager；officer 看不到 manager；社长与本社 clubAdmin 看全部；admin 无额外权限）；`clubId` 只缩小范围；过滤条件位于 SQL；admin 元数据列表例外且排除已删除文档；社团不存在 1404。
+  - `test_ai_audit.py`：非 id 形式的值不入库；写入失败被吞掉且日志只有异常类型；业务事务回滚时审计仍保留；非法枚举被数据库拒绝且不抛出。
+  - `test_ai_migration.py`：0004 降级到 0003 再升级；ngram 全文索引可匹配中文；五张新表的模型与迁移一致。
+  - `test_contract.py`：表数量由 13 改为 18。
+
+## 未覆盖的风险
+
+- **ngram 过于宽松**：自然语言模式下问题与片段有两个连续字符相同就可能命中，会减少“无命中”。本版不设默认分数阈值（计划增加 `KB_MIN_SCORE`，默认 0，阶段 2 实现）。
+- 接口层尚未实现：上传、问答、检索、对话隔离、审计查询在真实后端上均未测试。
+- 权限测试只验证过滤条件本身，尚未验证阶段 2 的检索与接口确实使用它。
+- MySQL 仅在 8.4.11 上验证；CI 使用的是 `mysql:8.4` 标签。
+- `request.ts` 保留非 2xx 响应业务码的改动没有自动化用例。
+- 本阶段没有界面改动，未做浏览器手工点检。
