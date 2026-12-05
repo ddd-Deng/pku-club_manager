@@ -81,7 +81,8 @@ def test_text_markdown_pdf_and_docx_are_parsed():
     [
         (".pdf", b"not a pdf"),
         (".docx", b"not a zip"),
-        (".txt", "中文".encode("gb18030")),
+        (".txt", b"\xff\xfe\xff"),  # UTF-8 与 GB18030 都无法解码
+        (".md", "中文".encode("utf-16")),
         (".txt", b"abc\x00def"),
     ],
 )
@@ -159,3 +160,16 @@ def test_pdf_parse_timeout_kills_the_parser(monkeypatch):
 def test_pdf_worker_crash_is_a_parse_failure(monkeypatch):
     monkeypatch.setattr(documents, "PDF_WORKER", ["-c", "raise SystemExit(9)"])
     assert "解析失败" in rejected(extract_text, ".pdf", blank_pdf_bytes())
+
+
+@pytest.mark.parametrize("extension", [".txt", ".md"])
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "gb18030", "gbk"])
+def test_text_files_fall_back_to_gb18030(extension, encoding):
+    assert extract_text(extension, "社团例会：每周三".encode(encoding)) == "社团例会：每周三"
+
+
+def test_utf8_is_preferred_over_gb18030():
+    # 这段 UTF-8 字节按 GB18030 也能解码，但会得到乱码
+    data = "中文".encode()
+    assert data.decode("gb18030") != "中文"
+    assert extract_text(".txt", data) == "中文"

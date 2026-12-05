@@ -34,7 +34,7 @@ for noisy in ("pypdf", "docx"):
     logging.getLogger(noisy).setLevel(logging.CRITICAL)
 
 
-PARSE_FAILED = "文件解析失败，请确认文件完好且与扩展名一致（文本文件须为 UTF-8）"
+PARSE_FAILED = "文件解析失败，请确认文件完好且与扩展名一致（文本文件须为 UTF-8 或 GB18030 编码）"
 
 
 def sanitize_filename(name: str | None) -> str:
@@ -106,7 +106,12 @@ def _docx_parts(data: bytes):
 
 
 def _plain_parts(data: bytes):
-    yield data.decode("utf-8-sig")
+    # 优先 UTF-8；国内 Windows 常见的 GBK／GB2312 文件由其超集 GB18030 解码
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = data.decode("gb18030")
+    yield text
 
 
 PARSERS = {".docx": _docx_parts, ".md": _plain_parts, ".txt": _plain_parts}
