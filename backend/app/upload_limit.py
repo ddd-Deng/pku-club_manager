@@ -14,14 +14,17 @@ UPLOAD_PATH = "/api/kb/documents"
 # multipart 边界、字段头和其他表单字段的余量；文件本身的 10MB 上限仍在接口内校验
 MULTIPART_OVERHEAD = 64 * 1024
 MAX_REQUEST_BYTES = MAX_BYTES + MULTIPART_OVERHEAD
+# 远大于任何合法值；超过即按超限处理，也避免把超长数字串交给 int()
+MAX_LENGTH_DIGITS = 12
 
 
 def rejection(headers: Headers) -> str | None:
-    length = headers.get("content-length", "")
+    lengths = headers.getlist("content-length")
+    length = lengths[0] if len(lengths) == 1 else ""  # 缺失或重复都不可信
     # 分块传输时 Content-Length 缺失或不起作用，无法事先判断大小
     if "transfer-encoding" in headers or not (length.isascii() and length.isdigit()):
         return "上传请求必须带有 Content-Length"
-    if int(length) > MAX_REQUEST_BYTES:
+    if len(length) > MAX_LENGTH_DIGITS or int(length) > MAX_REQUEST_BYTES:
         return "文件不能超过 10MB"
     return None
 

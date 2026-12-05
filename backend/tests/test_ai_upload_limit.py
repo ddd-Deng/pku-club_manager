@@ -33,6 +33,11 @@ def build_app():
     return create_app(settings, sessions=NoDatabase(), run_jobs=False)
 
 
+def header_pairs(headers):
+    """接受字典，或用于构造重复请求头的 (名, 值) 列表。"""
+    return headers.items() if isinstance(headers, dict) else headers
+
+
 def call(app, headers, path=PATH, method="POST"):
     """直接走 ASGI；读取请求体即视为失败。返回 (HTTP 状态, 响应头, 响应体)。"""
     sent = []
@@ -53,7 +58,7 @@ def call(app, headers, path=PATH, method="POST"):
         "raw_path": path.encode(),
         "query_string": b"",
         "root_path": "",
-        "headers": [(k.lower().encode(), v.encode()) for k, v in headers.items()],
+        "headers": [(k.lower().encode(), v.encode()) for k, v in header_pairs(headers)],
         "client": ("127.0.0.1", 50000),
         "server": ("127.0.0.1", 8000),
     }
@@ -162,3 +167,28 @@ def test_real_server_answers_from_headers_alone():
     finally:
         server.should_exit = True
         thread.join(timeout=5)
+
+
+@pytest.mark.parametrize(
+    "length",
+    ["9" * 13, "9" * 5000, "0" * 12 + "10"],
+    ids=["13-digits", "5000-digits", "padded-zeros"],
+)
+def test_overlong_content_length_is_treated_as_too_large(length):
+    status, _, body = call(build_app(), {**MULTIPART, "content-length": length})
+    assert (status, body["code"], body["message"]) == (200, 1003, "文件不能超过 10MB")
+
+
+@pytest.mark.parametrize("length", ["-1", "-" + "9" * 5000, "10.5", "1e3", "+10", "10, 10", ""])
+def test_non_integer_content_length_is_rejected(length):
+    status, _, body = call(build_app(), {**MULTIPART, "content-length": length})
+    assert (status, body["code"], body["message"]) == (200, 1003, "上传请求必须带有 Content-Length")
+
+
+@pytest.mark.parametrize(
+    "lengths", [("10", "10"), ("10", str(10**9)), (str(10**9), "10")], ids=["same", "up", "down"]
+)
+def test_repeated_content_length_headers_are_rejected(lengths):
+    headers = [("content-length", value) for value in lengths]
+    status, _, body = call(build_app(), headers)
+    assert (status, body["code"], body["message"]) == (200, 1003, "上传请求必须带有 Content-Length")
