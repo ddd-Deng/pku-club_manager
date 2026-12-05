@@ -15,6 +15,7 @@ from app.db import session_factory
 from app.jobs import finish_loop
 from app.llm_client import ChatModel, LLMClient
 from app.routes import activities, admin, ai, auth, clubs, kb, notifications, users, venues
+from app.upload_limit import UploadSizeLimit
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +52,8 @@ def create_app(
     app = FastAPI(title="校园社团管理核心 API", version="0.1.0", lifespan=lifespan)
     app.state.settings = settings
     app.state.llm = llm or LLMClient(settings)
+    # 先添加者在内层：超限响应仍经过 CORS，浏览器可以读到提示
+    app.add_middleware(UploadSizeLimit)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,

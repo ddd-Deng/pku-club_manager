@@ -1,0 +1,164 @@
+"""上传请求体大小限制：必须在读取、解析请求体和鉴权之前生效。不需要数据库。"""
+
+import asyncio
+import json
+import socket
+import threading
+import time
+
+import pytest
+import uvicorn
+from fastapi.testclient import TestClient
+
+from app.config import Settings
+from app.documents import MAX_BYTES
+from app.main import create_app
+
+PATH = "/api/kb/documents"
+OVERHEAD = 64 * 1024
+LIMIT = MAX_BYTES + OVERHEAD
+
+
+class NoDatabase:
+    """鉴权需要查库；超限请求一旦走到鉴权就会失败。"""
+
+    def __call__(self):
+        raise AssertionError("超限请求不应访问数据库")
+
+    begin = __call__
+
+
+def build_app():
+    settings = Settings(_env_file=None, token_secret="test-secret-" * 4)
+    return create_app(settings, sessions=NoDatabase(), run_jobs=False)
+
+
+def call(app, headers, path=PATH, method="POST"):
+    """直接走 ASGI；读取请求体即视为失败。返回 (HTTP 状态, 响应头, 响应体)。"""
+    sent = []
+
+    async def receive():
+        raise AssertionError("超限请求的请求体被读取了")
+
+    async def send(message):
+        sent.append(message)
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": method,
+        "scheme": "http",
+        "path": path,
+        "raw_path": path.encode(),
+        "query_string": b"",
+        "root_path": "",
+        "headers": [(k.lower().encode(), v.encode()) for k, v in headers.items()],
+        "client": ("127.0.0.1", 50000),
+        "server": ("127.0.0.1", 8000),
+    }
+    asyncio.run(app(scope, receive, send))
+    start, *rest = sent
+    body = b"".join(message.get("body", b"") for message in rest)
+    return start["status"], dict(start["headers"]), json.loads(body)
+
+
+MULTIPART = {"content-type": "multipart/form-data; boundary=x"}
+
+
+@pytest.mark.parametrize("length", [str(LIMIT + 1), str(10**12)])
+def test_oversized_unauthenticated_upload_is_rejected_before_reading_body(length):
+    status, headers, body = call(build_app(), {**MULTIPART, "content-length": length})
+    assert (status, body["code"], body["data"]) == (200, 1003, None)
+    assert body["message"] == "文件不能超过 10MB"
+    assert headers[b"connection"] == b"close"
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {},
+        {"transfer-encoding": "chunked"},
+        {"transfer-encoding": "chunked", "content-length": "10"},
+        {"content-length": "abc"},
+        {"content-length": "-1"},
+    ],
+    ids=["no-length", "chunked", "chunked-with-length", "not-a-number", "negative"],
+)
+def test_upload_without_a_trustworthy_length_is_rejected(extra):
+    status, _, body = call(build_app(), {**MULTIPART, **extra})
+    assert (status, body["code"]) == (200, 1003)
+
+
+def test_trailing_slash_is_limited_too():
+    status, _, body = call(build_app(), {"content-length": str(LIMIT + 1)}, path=PATH + "/")
+    assert (status, body["code"]) == (200, 1003)
+
+
+def test_rejection_keeps_cors_headers():
+    origin = "http://localhost:5173"
+    _, headers, _ = call(build_app(), {"origin": origin, "content-length": str(LIMIT + 1)})
+    assert headers[b"access-control-allow-origin"] == origin.encode()
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "headers"),
+    [
+        ("POST", PATH, {"content-length": str(LIMIT)}),
+        ("GET", PATH, {}),
+        ("POST", "/api/auth/login", {"transfer-encoding": "chunked"}),
+    ],
+    ids=["at-limit", "list", "other-route"],
+)
+def test_other_requests_pass_through(method, path, headers):
+    from app.upload_limit import UploadSizeLimit
+
+    reached = []
+
+    async def inner(scope, receive, send):
+        reached.append(scope["path"])
+
+    scope = {
+        "type": "http",
+        "method": method,
+        "path": path,
+        "headers": [(k.encode(), v.encode()) for k, v in headers.items()],
+    }
+    asyncio.run(UploadSizeLimit(inner)(scope, None, None))
+    assert reached == [path]
+
+
+def test_small_request_still_reaches_authentication():
+    # NoDatabase 抛出异常说明请求通过了大小限制、进入了鉴权
+    with TestClient(build_app()) as client, pytest.raises(AssertionError, match="不应访问数据库"):
+        client.post(PATH, files={"file": ("a.txt", b"x")}, data={"visibility": "public"})
+
+
+def test_real_server_answers_from_headers_alone():
+    """只发送请求头、声明 500MB 但不发请求体：服务器应立即回应。"""
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    server = uvicorn.Server(
+        uvicorn.Config(build_app(), host="127.0.0.1", port=port, log_level="critical")
+    )
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    try:
+        for _ in range(100):
+            if server.started:
+                break
+            time.sleep(0.05)
+        with socket.create_connection(("127.0.0.1", port), timeout=5) as connection:
+            connection.sendall(
+                f"POST {PATH} HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                "Content-Type: multipart/form-data; boundary=x\r\n"
+                f"Content-Length: {500 * 1024 * 1024}\r\n\r\n".encode()
+            )
+            response = b""
+            while chunk := connection.recv(4096):  # 服务器回应后关闭连接
+                response += chunk
+        assert response.startswith(b"HTTP/1.1 200") and b'"code":1003' in response
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5)
