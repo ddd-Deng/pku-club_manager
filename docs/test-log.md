@@ -186,3 +186,19 @@ docker rm -f -v campus-club-ai-test
   - 命令：`.venv/bin/python -m ruff check --no-cache .`；`.venv/bin/python -m ruff format --no-cache --check .`：通过。
   - 新增 2 个固定现状的用例（契约 7.10）：损坏的 UTF-8 可能以乱码入库；截断期间新增的轮次不进历史，权限恢复后解除（第 3 节权限规则）。
 - 未覆盖的风险：并发上限按进程计，多 worker 部署会放大；限额内的请求体在返回“服务繁忙”前仍会被完整接收；解析子进程仍无内存上限；未在 Linux、Windows 或安装 wheel 的部署形态上验证。本轮未改前端，未重跑前端检查。
+
+## 2026-12-05 · 阶段 2 审查修订四
+
+提交前运行全部后端测试 `mysqltest.sh -rf`（临时 MySQL 8.4.11，结束即删除）。“改动前”为只写测试时以占位环境变量运行对应用例。
+
+| commit | 改动前 | 改动后（通过／失败／跳过） | 新增覆盖 |
+|---|---|---|---|
+| `4b3ed44` | `-k "inherit or allowlist"`：2 失败 | 225／0／0 | 子进程环境不含 `LLM_API_KEY`、`LLM_BASE_URL`、`DATABASE_URL`、`TEST_DATABASE_URL`、`TOKEN_SECRET` 及任意其他变量，只含白名单（允许解释器自行补充的区域设置变量） |
+| `08ccc3a` | `-k "overlong or non_integer or repeated"`：8 通过、5 失败（5000 位数字、前导零补位、三种重复头；5000 位时为 `ValueError`） | 238／0／0 | 13 位、5000 位、前导零补位；负号、超长负数、小数、科学计数、正号、逗号合并、空值；重复头三种组合 |
+| `a9433fa` | 行为未改，无改动前运行 | 245／0／0 | 中间件由外到内顺序；超限、超长、无长度的拒绝响应带 CORS 头；非允许来源不带；真实 uvicorn 上带 `Origin` 的超限请求；上传接口预检 |
+| `c288b9a` | 文档改动，无改动前运行 | 246／0／0 | 课程服务器为单 worker，部署文档与并发常量一致 |
+
+- 过程中的静态检查失败：`4b3ed44` 前 Ruff 报测试文件一行过长（E501，当时 225 个测试通过），改为多行字符串后重跑通过。
+- 收尾命令：`.venv/bin/python -m ruff check --no-cache .`；`.venv/bin/python -m ruff format --no-cache --check .`：通过。
+- 对应规则：第 3 节与第 8.2 节（密钥不外泄）、第 6 节（上传限制）。
+- 未覆盖的风险：子进程最小环境未在 Linux、Windows 或安装 wheel 的部署形态上验证；子进程仍可读取同一用户可读的文件（含 `.env`）及内存无上限；CORS 行为未在真实浏览器中验证；系统层面的内存限制未配置。本轮未改前端，未重跑前端检查。

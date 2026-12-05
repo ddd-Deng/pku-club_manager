@@ -204,3 +204,28 @@
 - **改动文件与 commit**：`22c610a`：`backend/app/documents.py`、`backend/tests/{test_ai_documents,test_ai_api}.py`、`docs/api.md`；`d13ea09`：`docs/api.md`（新增 7.10）、两个测试文件。
 - **待人工审核**：以上两个提交。结论：（由人工填写）
 - **没做／没做完**：阶段 3 未开始；未推送、未合并、未改写历史。
+
+## 阶段 2 审查修订四 · 2026-12-05 · 子进程环境、长度头、CORS 顺序、部署说明
+
+- **任务（原话摘要）**：“上一批已审阅。还有以下 4 项需要处理”：pdf 子进程只传最小环境变量；`Content-Length` 位数上限（超过 12 位按超限处理）并测试超长数字串、负号、小数、重复头；说明 `UploadSizeLimit` 与 `CORSMiddleware` 顺序并测试带 `Origin` 的超限请求；部署文档写明并发上限按进程计、子进程无内存上限；阶段 3 计划加入前端预检。各自单独提交，不 push／merge／rebase，阶段 3 暂不开始。
+- **处理与决策**：
+  1. 子进程环境改为白名单 `PATH`、`SYSTEMROOT`（Windows 启动 Python 所需）、`LD_LIBRARY_PATH`（动态链接的解释器查找自身库）。放弃：按黑名单剔除敏感变量（新增变量容易遗漏）。这不是沙箱，子进程仍以同一系统用户运行。
+  2. 长度头须恰好出现一次且为非负整数；超过 12 位（含前导零）按超限处理；重复头即使取值相同也拒绝。
+  3. 中间件顺序原本正确，未改行为：先添加 `UploadSizeLimit`，后添加 `CORSMiddleware`，后者在外层。补充注释、文档和测试。
+  4. 部署文档增加并发与内存限制说明，并用测试固定“课程服务器单 worker、每进程上限 2”。
+- **修正的既有缺陷**：超长数字串使 `int()` 抛 `ValueError`（审阅指出，测试复现）；重复的 `Content-Length` 原先只看第一个值；前导零补位的超长值原先放行。
+- **改动文件与 commit**：
+
+  | commit | 文件 |
+  |---|---|
+  | `4b3ed44` | `backend/app/documents.py`、`backend/tests/test_ai_documents.py` |
+  | `08ccc3a` | `backend/app/upload_limit.py`、`backend/tests/test_ai_upload_limit.py`、`docs/api.md` |
+  | `a9433fa` | `backend/app/main.py`（仅注释）、`backend/tests/test_ai_upload_limit.py`、`docs/deployment-limits.md` |
+  | `c288b9a` | `docs/deployment-limits.md`、`backend/tests/test_ai_documents.py` |
+
+- **待人工审核**：以上四个提交。结论：（由人工填写）
+- **没做／没做完**：阶段 3 未开始；未推送、未合并、未改写历史。
+
+## 阶段 3 计划补充（未开始）
+
+- 上传界面在前端先检查文件大小（≤10MB，即 10485760 字节）和扩展名（pdf、docx、md、txt，不区分大小写），不符合时直接提示、不发请求；**不依赖后端的拒绝提示**。原因：超限时服务器提前关闭连接，浏览器可能只报网络错误。后端校验保持不变。mock 与类型沿用现有契约。
