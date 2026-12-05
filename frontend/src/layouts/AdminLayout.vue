@@ -3,6 +3,7 @@ import { Bell, ChatDotRound, OfficeBuilding, Setting } from '@element-plus/icons
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
+import AiFloatingWidget from '@/components/ai/AiFloatingWidget.vue'
 import { useUserStore } from '@/stores/user'
 import { ROLE_LABELS } from '@/utils/constants'
 
@@ -78,6 +79,8 @@ async function handleLogout(): Promise<void> {
         <router-view />
       </el-main>
     </el-container>
+
+    <AiFloatingWidget />
   </el-container>
 </template>
 
@@ -133,6 +136,8 @@ async function handleLogout(): Promise<void> {
 }
 
 .admin-main {
+  /* 底部留白，避免右下角浮窗按钮遮住分页 */
+  padding-bottom: 80px;
   background: var(--app-color-bg);
 }
 </style>

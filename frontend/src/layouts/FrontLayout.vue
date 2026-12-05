@@ -4,6 +4,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { getUnreadCount } from '@/api/notification'
+import AiFloatingWidget from '@/components/ai/AiFloatingWidget.vue'
 import { useUserStore } from '@/stores/user'
 import { ROLE_LABELS } from '@/utils/constants'
 
@@ -124,6 +125,8 @@ watch(() => userStore.isLoggedIn, refreshUnread)
     </main>
 
     <footer class="front-footer">校园社团管理系统（基础 V1.0）· 软件工程课程项目</footer>
+
+    <AiFloatingWidget />
   </div>
 </template>
 

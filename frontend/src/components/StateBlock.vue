@@ -7,8 +7,10 @@ withDefaults(
     error?: string
     /** 空数据 */
     empty?: boolean
+    /** 空数据说明 */
+    emptyText?: string
   }>(),
-  { loading: false, error: '', empty: false }
+  { loading: false, error: '', empty: false, emptyText: '暂无数据' }
 )
 
 defineEmits<{ retry: [] }>()
@@ -25,7 +27,7 @@ defineEmits<{ retry: [] }>()
     </template>
   </el-result>
 
-  <el-empty v-else-if="empty" class="state-block" description="暂无数据" />
+  <el-empty v-else-if="empty" class="state-block" :description="emptyText" />
 
   <slot v-else />
 </template>

@@ -1,0 +1,236 @@
+<script setup lang="ts">
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
+
+import StateBlock from '@/components/StateBlock.vue'
+import { useAiChatStore } from '@/stores/aiChat'
+import { AI_QUESTION_MAX_LENGTH } from '@/utils/constants'
+
+import AiConversationList from './AiConversationList.vue'
+
+/** 问答面板：/ai 页面与全局浮窗共用，状态在 aiChat store 中 */
+const props = withDefaults(defineProps<{ compact?: boolean }>(), { compact: false })
+
+const chat = useAiChatStore()
+const showHistory = ref(false)
+const scroller = ref<HTMLElement>()
+
+const canSend = computed(
+  () => Boolean(chat.draft.trim()) && !chat.sending && !chat.messagesLoading && !chat.messagesError
+)
+
+function onKeydown(event: Event): void {
+  // 中文输入法选词时的回车不发送；Shift+Enter 换行
+  if (!(event instanceof KeyboardEvent) || event.isComposing || event.shiftKey) return
+  event.preventDefault()
+  void chat.send()
+}
+
+async function scrollToBottom(): Promise<void> {
+  await nextTick()
+  if (scroller.value) scroller.value.scrollTop = scroller.value.scrollHeight
+}
+
+watch(() => [chat.messages.length, chat.pendingQuestion, showHistory.value], scrollToBottom)
+
+onMounted(() => {
+  void chat.loadConversations()
+  void scrollToBottom()
+})
+</script>
+
+<template>
+  <div class="ai-panel" :class="{ 'ai-panel--compact': props.compact }">
+    <div v-if="props.compact" class="ai-panel__toolbar">
+      <el-button text @click="showHistory = !showHistory">
+        {{ showHistory ? '返回对话' : '历史对话' }}
+      </el-button>
+      <el-button v-if="!showHistory" text :disabled="chat.sending" @click="chat.startNew()">
+        新建对话
+      </el-button>
+    </div>
+
+    <aside v-if="!props.compact || showHistory" class="ai-panel__history">
+      <AiConversationList @selected="showHistory = false" />
+    </aside>
+
+    <section v-if="!props.compact || !showHistory" class="ai-panel__chat">
+      <div ref="scroller" class="ai-panel__messages">
+        <StateBlock
+          :loading="chat.messagesLoading"
+          :error="chat.messagesError"
+          :empty="chat.messages.length === 0 && !chat.pendingQuestion"
+          empty-text="向社团知识库提问吧，只会依据你有权查看的资料回答"
+          @retry="chat.openConversation(chat.activeId)"
+        >
+          <div
+            v-for="message in chat.messages"
+            :key="message.id"
+            class="ai-panel__message"
+            :class="`ai-panel__message--${message.role}`"
+          >
+            <div class="ai-panel__bubble">{{ message.content }}</div>
+            <div v-if="message.references.length > 0" class="ai-panel__references">
+              <span>引用来源：</span>
+              <el-tag
+                v-for="reference in message.references"
+                :key="reference.docId"
+                size="small"
+                effect="plain"
+                disable-transitions
+              >
+                {{ reference.title }}
+              </el-tag>
+            </div>
+          </div>
+          <template v-if="chat.pendingQuestion">
+            <div class="ai-panel__message ai-panel__message--user">
+              <div class="ai-panel__bubble">{{ chat.pendingQuestion }}</div>
+            </div>
+            <div class="ai-panel__thinking" role="status">正在生成回答，请稍候…</div>
+          </template>
+        </StateBlock>
+      </div>
+
+      <el-alert
+        v-if="chat.sendError"
+        class="ai-panel__error"
+        type="warning"
+        show-icon
+        :closable="false"
+        :title="chat.sendError"
+        description="你的问题已保留在输入框中，可以稍后重新发送。"
+      />
+
+      <div class="ai-panel__composer">
+        <el-input
+          v-model="chat.draft"
+          type="textarea"
+          :rows="props.compact ? 2 : 3"
+          resize="none"
+          :maxlength="AI_QUESTION_MAX_LENGTH"
+          show-word-limit
+          :disabled="chat.sending"
+          placeholder="输入问题，回车发送，Shift+回车换行"
+          aria-label="问题"
+          @keydown.enter="onKeydown"
+        />
+        <el-button type="primary" :loading="chat.sending" :disabled="!canSend" @click="chat.send()">
+          发送
+        </el-button>
+      </div>
+    </section>
+  </div>
+</template>
+
+<style scoped>
+.ai-panel {
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr);
+  gap: 16px;
+  height: 100%;
+  min-height: 0;
+}
+
+.ai-panel--compact {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ai-panel__toolbar {
+  display: flex;
+  flex: none;
+  justify-content: space-between;
+}
+
+.ai-panel__history {
+  min-height: 0;
+  padding-right: 12px;
+  border-right: 1px solid var(--app-color-border);
+}
+
+.ai-panel--compact .ai-panel__history {
+  flex: 1;
+  padding-right: 0;
+  border-right: none;
+}
+
+.ai-panel__chat {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+
+.ai-panel__messages {
+  flex: 1;
+  min-height: 0;
+  padding: 4px;
+  overflow-y: auto;
+}
+
+.ai-panel__message {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  margin-bottom: 12px;
+}
+
+.ai-panel__message--user {
+  align-items: flex-end;
+}
+
+.ai-panel__bubble {
+  max-width: 85%;
+  padding: 8px 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  background: var(--app-color-bg);
+  border-radius: var(--app-radius-md);
+}
+
+.ai-panel__message--user .ai-panel__bubble {
+  background: var(--app-color-primary-bg);
+}
+
+.ai-panel__references {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+  font-size: 12px;
+  color: var(--app-color-text-secondary);
+}
+
+.ai-panel__thinking {
+  font-size: 12px;
+  color: var(--app-color-text-secondary);
+}
+
+.ai-panel__error {
+  flex: none;
+}
+
+.ai-panel__composer {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  align-items: flex-end;
+}
+
+@media (max-width: 992px) {
+  .ai-panel:not(.ai-panel--compact) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 180px minmax(0, 1fr);
+  }
+
+  .ai-panel:not(.ai-panel--compact) .ai-panel__history {
+    padding-right: 0;
+    border-right: none;
+    border-bottom: 1px solid var(--app-color-border);
+  }
+}
+</style>
