@@ -1,4 +1,5 @@
 import type { ActivityStatus } from '@/types/activity'
+import type { AiAuditAction, AiAuditStatus, KbVisibility } from '@/types/ai'
 import type { ApplicationStatus, ClubRelation } from '@/types/club'
 import type { Role } from '@/types/common'
 
@@ -46,4 +47,39 @@ export const ACTIVITY_STATUS_LABELS: Record<ActivityStatus, string> = {
   published: '已发布',
   unpublished: '已下架',
   finished: '已结束'
+}
+
+/** 知识库可见级别中文名（按级别从低到高） */
+export const KB_VISIBILITY_LABELS: Record<KbVisibility, string> = {
+  public: '所有登录用户',
+  member: '本社团成员及以上',
+  officer: '本社团骨干及以上',
+  manager: '仅管理者'
+}
+
+/** 知识库上传限制，与 docs/api.md 7.1 一致 */
+export const KB_EXTENSIONS = ['.pdf', '.docx', '.md', '.txt'] as const
+export const KB_MAX_FILE_BYTES = 10 * 1024 * 1024
+
+/** 上传区域的隐私提示 */
+export const KB_PRIVACY_NOTICE =
+  '请勿上传包含学生个人敏感信息（身份证号、手机号、成绩等）的文件；资料会被切片存入数据库，提问时相关片段会发送给第三方模型服务'
+
+/** 提问字数上限，与 docs/api.md 7.4 一致 */
+export const AI_QUESTION_MAX_LENGTH = 500
+
+/** AI 审计动作与结果中文名 */
+export const AI_AUDIT_ACTION_LABELS: Record<AiAuditAction, string> = {
+  chat: '问答',
+  search: '文档检索',
+  kb_upload: '上传文档',
+  kb_delete: '删除文档',
+  conversation_delete: '删除对话'
+}
+
+export const AI_AUDIT_STATUS_LABELS: Record<AiAuditStatus, string> = {
+  ok: '成功',
+  no_hit: '无命中',
+  denied: '已拒绝',
+  error: '异常'
 }

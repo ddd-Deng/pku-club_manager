@@ -27,6 +27,8 @@ const MEMBER_LEVELS = { member: 2, officer: 3, owner: 4 } as const
 const EXTENSIONS = ['.pdf', '.docx', '.md', '.txt']
 const MAX_FILE_SIZE = 10 * 1024 * 1024
 const NO_HIT_ANSWER = '资料中没有相关信息'
+/** mock 专用：问题中含该词时模拟模型服务异常，便于手工检查失败提示 */
+const FAILURE_KEYWORD = '模拟故障'
 
 /** 调用者对某社团的最高可见级别；admin 没有额外权限 */
 function levelFor(user: MockUser, clubId: string): number {
@@ -171,6 +173,14 @@ mockRoute('POST', '/api/ai/chat', (ctx): AiChatResult => {
   }
   const clubId = existing ? (existing.clubId ?? '') : requested
   if (clubId) requireClub(clubId)
+  if (question.includes(FAILURE_KEYWORD)) {
+    record(user, 'chat', 'error', {
+      clubId: clubId || null,
+      questionLength: question.length,
+      errorCode: 5000
+    })
+    throw new MockError(5000, 'AI 服务暂时不可用')
+  }
 
   const references: AiReference[] = retrievable(user, clubId)
     .slice(0, 2)

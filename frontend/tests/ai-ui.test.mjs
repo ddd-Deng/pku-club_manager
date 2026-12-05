@@ -1,0 +1,148 @@
+import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
+import { fileURLToPath } from 'node:url'
+import test from 'node:test'
+
+// Use Vite's installed esbuild; no additional test dependency or browser state.
+const require = createRequire(import.meta.url)
+const { build } = require('esbuild')
+const directory = fileURLToPath(new URL('../', import.meta.url))
+
+/** 请求层只用到 ElMessage；用记录器替换 Element Plus */
+const stubElementPlus = {
+  name: 'stub-element-plus',
+  setup(builder) {
+    builder.onResolve({ filter: /^element-plus$/ }, () => ({ path: 'ep', namespace: 'stub' }))
+    builder.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({
+      contents: 'export const ElMessage = { error: (m) => globalThis.toasts.push(m) }'
+    }))
+  }
+}
+
+const compiled = await build({
+  stdin: {
+    contents: `export { createPinia, setActivePinia } from 'pinia';
+    export { useAiChatStore } from './src/stores/aiChat';
+    export { useUserStore } from './src/stores/user';
+    export { chatErrorMessage } from './src/api/ai';
+    export { ApiError } from './src/api/request';
+    export { checkKbFile } from './src/utils/kbFile';
+    export { mockDb } from './src/mock/db';`,
+    resolveDir: directory,
+    loader: 'ts'
+  },
+  bundle: true,
+  write: false,
+  platform: 'node',
+  format: 'cjs',
+  alias: { '@': `${directory}src` },
+  define: { 'import.meta.env.VITE_USE_MOCK': '"true"', 'import.meta.env.VITE_API_BASE_URL': '""' },
+  plugins: [stubElementPlus]
+})
+
+async function setup(account = '2024001') {
+  const storage = new Map()
+  globalThis.toasts = []
+  globalThis.localStorage = {
+    getItem: (key) => storage.get(key) ?? null,
+    setItem: (key, value) => storage.set(key, String(value)),
+    removeItem: (key) => storage.delete(key)
+  }
+  const module = { exports: {} }
+  new Function('module', 'exports', 'require', compiled.outputFiles[0].text)(
+    module,
+    module.exports,
+    require
+  )
+  const app = module.exports
+  app.setActivePinia(app.createPinia())
+  const user = app.useUserStore()
+  await user.login({ account, password: '123456' })
+  return { ...app, user, chat: app.useAiChatStore() }
+}
+
+test('a failed question stays in the input with a friendly message and no toast', async () => {
+  const { chat } = await setup()
+  chat.draft = '请模拟故障'
+  await chat.send()
+  assert.equal(chat.draft, '请模拟故障')
+  assert.equal(chat.sendError, 'AI 服务暂时不可用，请稍后重试')
+  assert.equal(chat.messages.length, 0)
+  assert.equal(chat.sending, false)
+  assert.deepEqual(globalThis.toasts, [])
+})
+
+test('a successful question clears the input and can be continued, switched and deleted', async () => {
+  const { chat } = await setup()
+  chat.draft = '例会什么时候举行'
+  await chat.send()
+  assert.equal(chat.draft, '')
+  assert.deepEqual(
+    chat.messages.map((m) => m.role),
+    ['user', 'assistant']
+  )
+  const first = chat.activeId
+  chat.draft = '地点呢'
+  await chat.send()
+  assert.equal(chat.activeId, first)
+  assert.equal(chat.messages.length, 4)
+  chat.startNew()
+  assert.deepEqual([chat.activeId, chat.messages.length], ['', 0])
+  await chat.openConversation(first)
+  assert.equal(chat.messages.length, 4)
+  await chat.removeConversation(first)
+  assert.deepEqual([chat.activeId, chat.total, chat.messages.length], ['', 0, 0])
+})
+
+test('switching accounts clears chat state and drops responses still in flight', async () => {
+  const { chat, user } = await setup()
+  chat.draft = '例会什么时候举行'
+  await chat.send()
+  chat.widgetOpen = true
+  chat.draft = '尚未返回的问题'
+  const pending = chat.send()
+  await user.logout()
+  await pending
+  assert.deepEqual(
+    [chat.activeId, chat.messages.length, chat.conversations.length, chat.draft],
+    ['', 0, 0, '']
+  )
+  assert.deepEqual([chat.sending, chat.widgetOpen, chat.pendingQuestion], [false, false, ''])
+})
+
+test('blank or overlong questions are not sent', async () => {
+  const { chat, mockDb } = await setup()
+  for (const draft of ['   ', '问'.repeat(501)]) {
+    chat.draft = draft
+    await chat.send()
+    assert.equal(chat.draft, draft)
+  }
+  assert.equal(mockDb.aiConversations.length, 0)
+})
+
+test('error messages never expose technical details', async () => {
+  const { chatErrorMessage, ApiError } = await setup()
+  assert.equal(chatErrorMessage(new ApiError(5000, 'AI 功能暂未启用')), 'AI 功能暂未启用')
+  for (const error of [
+    new ApiError(5000, 'Traceback: connection to 10.0.0.1 refused'),
+    new ApiError(-1, '网络异常，请检查后端服务是否启动'),
+    new ApiError(502, '<html>Bad Gateway</html>'),
+    new TypeError('x is undefined')
+  ]) {
+    assert.match(chatErrorMessage(error), /^(AI 服务暂时不可用|网络异常或响应超时)，请稍后重试$/)
+  }
+  assert.equal(chatErrorMessage(new ApiError(1404, '对话不存在')), '对话不存在')
+})
+
+test('files are checked for type and size before uploading', async () => {
+  const { checkKbFile } = await setup()
+  const limit = 10 * 1024 * 1024
+  for (const name of ['a.pdf', 'A.DOCX', 'b.md', 'c.Txt']) {
+    assert.equal(checkKbFile({ name, size: limit }), '')
+  }
+  assert.equal(checkKbFile({ name: 'a.pdf', size: limit + 1 }), '文件不能超过 10 MB')
+  assert.equal(checkKbFile({ name: 'a.txt', size: 0 }), '文件不能为空')
+  for (const name of ['a.exe', 'a.doc', 'pdf', 'a.txt.zip']) {
+    assert.match(checkKbFile({ name, size: 1 }), /仅支持/)
+  }
+})
