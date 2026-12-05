@@ -3,11 +3,13 @@
 import pytest
 from sqlalchemy import select
 from sqlalchemy.dialects import mysql
+from sqlalchemy.exc import IntegrityError
 
 from app.common import BusinessError, fail, utcnow
 from app.models import Application, KbChunk, KbDocument, Member, User
 from app.permissions import (
     LEVELS,
+    MEMBER_ROLE_LEVELS,
     Scope,
     allowed_scope,
     chunk_filter,
@@ -50,12 +52,18 @@ class RowsDb:
 
 @pytest.mark.parametrize(
     "roles",
-    [("owner", "member"), ("member", "owner"), ("officer", "owner", "member")],
+    [
+        ("officer", "member"),
+        ("member", "officer"),
+        ("owner", "member"),
+        ("member", "owner"),
+        ("officer", "owner", "member"),
+    ],
 )
 def test_duplicate_member_rows_take_highest_level_in_any_order(roles):
     user = User(id="u-x", role="student", club_id=None)
     scope = allowed_scope(RowsDb(("c-1", role) for role in roles), user)
-    assert scope.level("c-1") == LEVELS["manager"]
+    assert scope.level("c-1") == max(MEMBER_ROLE_LEVELS[role] for role in roles)
 
 
 def test_fail_raises_instead_of_returning():
@@ -238,3 +246,31 @@ def test_rejected_applicant_only_sees_public(client, tokens, knowledge):
     with knowledge() as db:
         assert db.get(Application, applied["data"]["id"]).status == "rejected"
     assert retrievable(knowledge, "u-student", "c-1") == docs("c-1", "public")
+
+
+@pytest.mark.mysql
+def test_levels_are_computed_per_club(knowledge):
+    with knowledge.begin() as db:
+        db.add(Member(club_id="c-2", user_id="u-officer", role="member"))
+    with knowledge() as db:
+        scope = allowed_scope(db, db.get(User, "u-officer"))
+    assert (scope.level("c-1"), scope.level("c-2")) == (LEVELS["officer"], LEVELS["member"])
+    in_c1 = docs("c-1", "public", "member", "officer")
+    in_c2 = docs("c-2", "public", "member")
+    assert retrievable(knowledge, "u-officer", "c-1") == in_c1
+    assert retrievable(knowledge, "u-officer", "c-2") == in_c2
+    assert retrievable(knowledge, "u-officer") == in_c1 | in_c2
+
+
+@pytest.mark.mysql
+@pytest.mark.parametrize("roles", [("officer", "member"), ("member", "officer")])
+def test_database_rejects_second_member_row_for_same_club(sessions, roles):
+    first, second = roles
+    with sessions.begin() as db:
+        db.add(Member(club_id="c-2", user_id="u-student", role=first))
+    with pytest.raises(IntegrityError, match="uq_member_club_user"), sessions.begin() as db:
+        db.add(Member(club_id="c-2", user_id="u-student", role=second))
+    with sessions() as db:
+        assert (
+            allowed_scope(db, db.get(User, "u-student")).level("c-2") == MEMBER_ROLE_LEVELS[first]
+        )
