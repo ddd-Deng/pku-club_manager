@@ -395,6 +395,19 @@ def test_history_stays_cut_after_the_dropped_turn_leaves_the_window(llm, member_
     assert len(llm.calls[-1]) == 2
 
 
+def test_known_limitation_new_turns_stay_out_of_history_until_access_returns(
+    llm, library, member_conversation
+):
+    """契约 7.10：截断期间新增的轮次同样不进历史；权限恢复后解除。"""
+    member_conversation("摄影展地点", "截断后第一轮-AFTER")
+    member_conversation("摄影展地点", "截断后第二轮")
+    assert "AFTER" not in sent_history(llm)
+    with library.begin() as db:
+        db.add(Member(club_id="c-1", user_id="u-student", role="member"))
+    member_conversation("摄影展地点", "恢复后")
+    assert "RESTRICTED" in sent_history(llm) and "AFTER" in sent_history(llm)
+
+
 def test_conversation_club_id_mismatch_returns_1003(client, tokens, library):
     scoped = data(ask(client, tokens["student"], clubId="c-1"))["conversationId"]
     open_one = data(ask(client, tokens["student"]))["conversationId"]

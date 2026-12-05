@@ -241,3 +241,12 @@ def test_failed_parses_release_their_slot(monkeypatch, worker, timeout):
     for _ in range(documents.PDF_MAX_CONCURRENT + 2):
         message = rejected(lambda: extract_text(".pdf", blank_pdf_bytes(), pdf_timeout=timeout))
         assert "解析超时" in message if worker == SLOW_WORKER else "解析失败" in message
+
+
+def test_known_limitation_damaged_utf8_may_be_ingested_as_garbled_text():
+    """契约 7.10：固定现状。若改为拒绝此类文件，应同步修改契约。"""
+    damaged = "中文中".encode()[1:]  # 丢失首字节，不再是合法 UTF-8
+    with pytest.raises(UnicodeDecodeError):
+        damaged.decode("utf-8")
+    text = extract_text(".txt", damaged)
+    assert text and "中文" not in text
