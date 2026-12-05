@@ -6,7 +6,7 @@
 ## 0. 硬约束
 
 1. 技术栈固定：Vue 3 `<script setup>` + Vite + TypeScript + Vue Router + Pinia + Element Plus + Axios + ESLint + Prettier。不得擅自更换、不得引入 UI 框架替代品或状态管理替代品。
-2. 用户已授权在 `backend/` 使用 Python + FastAPI + MySQL 实现核心后端、数据库迁移与测试；本阶段包括管理员学生账号管理、社长任命／更换及本人改密页面。前端继续遵守现有技术栈。AI、场地预约、搜索后端、邮件找回、管理员重置密码、账号创建删除及学籍白名单维护不在本阶段范围。接口变更同步 `docs/api.md`、类型和 mock。
+2. 用户已授权在 `backend/` 使用 Python + FastAPI + MySQL 实现核心后端、数据库迁移与测试；本阶段包括管理员学生账号管理、社长任命／更换及本人改密页面。AI 知识库与 RAG 问答（第一版关键词检索）也已授权实现，规则见下文；向量检索、学生画像、社团推荐、AiWork agent 接入不在范围。前端继续遵守现有技术栈。场地预约、搜索后端、邮件找回、管理员重置密码、账号创建删除及学籍白名单维护不在本阶段范围。接口变更同步 `docs/api.md`、类型和 mock。
 3. 页面结构、页面名称、组件划分、跳转关系以 `docs/ui/xmind-structure.jpeg` 为准；UI 稿文字存在乱码，只参考布局 / 配色 / 风格（蓝白、卡片、圆角）。
 4. 新增依赖前必须说明理由并征得确认，优先使用已有依赖。
 5. 交付前必须通过：`npm run lint`（零报错）、`npm run type-check`（零报错）、`npm run dev` 可启动、涉及页面手工点检。
@@ -16,6 +16,14 @@
 管理员账号与社长页面为 `/admin/accounts`、`/admin/presidents`，仅 `admin` 可访问；`/account/password` 为所有登录用户的本人改密页。一人最多管理一个社团，禁用在任社长前必须交接。交接与禁用撤销相关登录会话。接口权限必须由后端检查，不能仅依赖前端菜单或路由。
 
 MySQL 自动化测试仅允许显式指定的独立 `campus_club_test`，不得清理共享开发库。共享库结构升级由维护者先备份，再使用迁移账号执行；数据不一致必须报告，不能自动清理。验收记录应区分接口、页面、mock 和真实数据库验证。
+
+AI 知识库与问答（`docs/api.md` 第 7 章）：
+
+- 页面为 `/ai`（登录）、全局问答浮窗（两个布局都挂载，状态在 `stores/aiChat.ts`）、社长后台“知识库”分区、`/admin/knowledge` 与 `/admin/ai-audit-logs`（仅 `admin`）。
+- 可见级别四级逐级包含。读取知识库内容的后端代码必须经由 `backend/app/permissions.py` 过滤，检索用 `chunk_filter`；admin 在问答和检索中没有额外权限。权限相关改动合并前须人工审查。
+- 模型调用只经 `backend/app/llm_client.py`；平台地址、模型名、密钥只来自配置。不得读取或记录 `reasoning_content`；审计与日志只记 id、数字、枚举。
+- 不读取、打印或提交任何 `.env` 文件内容；配置项只写进 `backend/.env.example`。测试用假模型和假数据，pytest 禁止联网。
+- 前端上传前自行检查大小与扩展名；问答失败用固定提示并保留用户输入。回答按纯文本渲染，不使用 `v-html`。
 
 ## 1. 目录与命名
 
