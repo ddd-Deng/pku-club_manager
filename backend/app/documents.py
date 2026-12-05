@@ -1,0 +1,105 @@
+"""知识库文档的校验、文本解析与切片。只在内存中处理，不按文件名访问磁盘。"""
+
+import io
+import logging
+import unicodedata
+from pathlib import PurePosixPath
+
+from docx import Document
+from docx.table import Table
+from pypdf import PdfReader
+
+from app.common import fail
+
+EXTENSIONS = (".pdf", ".docx", ".md", ".txt")
+MAX_BYTES = 10 * 1024 * 1024
+MAX_CHARS = 1_000_000
+MAX_NAME = 255
+CHUNK_SIZE = 500
+CHUNK_OVERLAP = 50
+
+# 解析库的警告可能带有文件内容
+for noisy in ("pypdf", "docx"):
+    logging.getLogger(noisy).setLevel(logging.CRITICAL)
+
+
+def sanitize_filename(name: str | None) -> str:
+    """只保留最后一段文件名，去掉控制字符；结果仅用于展示和入库。"""
+    base = (name or "").replace("\\", "/").rsplit("/", 1)[-1]
+    cleaned = "".join(c for c in base if not unicodedata.category(c).startswith("C")).strip()
+    if cleaned.strip(". ") == "":
+        fail(1003, "文件名不合法")
+    if len(cleaned) > MAX_NAME:
+        suffix = PurePosixPath(cleaned).suffix[:16]
+        cleaned = cleaned[: MAX_NAME - len(suffix)] + suffix
+    return cleaned
+
+
+def extension_of(filename: str) -> str:
+    suffix = PurePosixPath(filename).suffix.lower()
+    if suffix not in EXTENSIONS:
+        fail(1003, "仅支持 pdf、docx、md、txt 文件")
+    return suffix
+
+
+def check_size(data: bytes) -> None:
+    if not data:
+        fail(1003, "文件不能为空")
+    if len(data) > MAX_BYTES:
+        fail(1003, "文件不能超过 10MB")
+
+
+def _pdf_parts(data: bytes):
+    for page in PdfReader(io.BytesIO(data)).pages:
+        yield page.extract_text() or ""
+
+
+def _docx_parts(data: bytes):
+    for block in Document(io.BytesIO(data)).iter_inner_content():
+        if isinstance(block, Table):
+            for row in block.rows:
+                yield " | ".join(cell.text for cell in row.cells)
+        else:
+            yield block.text
+
+
+def _plain_parts(data: bytes):
+    yield data.decode("utf-8-sig")
+
+
+PARSERS = {".pdf": _pdf_parts, ".docx": _docx_parts, ".md": _plain_parts, ".txt": _plain_parts}
+
+
+def extract_text(extension: str, data: bytes) -> str:
+    parts: list[str] = []
+    length = 0
+    try:
+        for part in PARSERS[extension](data):
+            length += len(part)
+            if length > MAX_CHARS:
+                break
+            parts.append(part)
+    except Exception:
+        # 解析库的异常信息可能包含文件内容，不向外传递
+        fail(1003, "文件解析失败，请确认文件完好且与扩展名一致（文本文件须为 UTF-8）")
+    if length > MAX_CHARS:
+        fail(1003, "文件中的文字超过 100 万字符")
+    text = "\n".join(parts).replace("\r\n", "\n").replace("\r", "\n")
+    if "\x00" in text:
+        fail(1003, "文件解析失败，内容不是文本")
+    text = text.strip()
+    if not text:
+        fail(1003, "未能从文件中提取到文字（扫描版 pdf 暂不支持）")
+    return text
+
+
+def split_text(text: str, size: int = CHUNK_SIZE, overlap: int = CHUNK_OVERLAP) -> list[str]:
+    """按固定窗口切片，相邻片段重叠 overlap 个字符。"""
+    chunks = []
+    for start in range(0, len(text), size - overlap):
+        piece = text[start : start + size]
+        if piece.strip():
+            chunks.append(piece)
+        if start + size >= len(text):
+            break
+    return chunks
