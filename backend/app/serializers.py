@@ -211,12 +211,19 @@ def conversation_data(item: AiConversation) -> dict:
     }
 
 
+def public_references(stored: list[dict]) -> list[dict]:
+    """入库的引用含当时送入模型的全部文档；对外只给被引用的。旧记录没有 cited 字段，视为引用。"""
+    return [
+        {"docId": ref["docId"], "title": ref["title"]} for ref in stored if ref.get("cited", True)
+    ]
+
+
 def message_data(item: AiMessage) -> dict:
     return {
         "id": item.id,
         "role": item.role,
         "content": item.content,
-        "references": item.refs,
+        "references": public_references(item.refs),
         "createdAt": iso(item.created_at),
     }
 

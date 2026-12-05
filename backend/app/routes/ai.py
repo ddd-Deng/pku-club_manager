@@ -12,11 +12,11 @@ from app.common import BusinessError, fail, ok, page_result, utcnow
 from app.llm_client import LLMError
 from app.models import AiConversation, AiMessage, KbDocument
 from app.permissions import Scope, allowed_scope, document_filter, require_club
-from app.prompts import NO_HIT_ANSWER, build_messages, is_no_hit_answer
+from app.prompts import NO_HIT_ANSWER, build_messages, is_no_hit_answer, split_citation
 from app.retrieval import search, search_documents
 from app.schemas import AiChatPayload
 from app.security import CurrentUser, Db, authenticate
-from app.serializers import conversation_data, kb_document_data, message_data
+from app.serializers import conversation_data, kb_document_data, message_data, public_references
 
 router = APIRouter(prefix="/api/ai", tags=["AI 问答"])
 
@@ -50,7 +50,8 @@ def messages_of(db: Session, conversation_id: str) -> Sequence[AiMessage]:
 def usable_history(db: Session, scope: Scope, conversation_id: str) -> list[tuple[str, str]]:
     """最近 10 条消息中，位于第一个失效轮次之前的部分。
 
-    引用了当前无权访问或已删除文档的轮次，以及它之后的全部轮次都不再发给模型：
+    当时送入过模型的文档（无论回答是否标注引用）有任一当前无权访问或已删除，
+    该轮以及它之后的全部轮次都不再发给模型：
     后续回答可能复述过其中内容。截断点按整个对话判断，失效轮次滑出最近 10 条后仍然有效。
     """
     messages = messages_of(db, conversation_id)
@@ -124,25 +125,35 @@ def chat(payload: AiChatPayload, request: Request):
         )
 
     # 调用模型期间不持有数据库事务
-    answer, usage = NO_HIT_ANSWER, {}
+    answer, usage, cited = NO_HIT_ANSWER, {}, []
     if chunks:
         try:
             result = llm.chat(build_messages(question, chunks, history))
         except LLMError:
             log("error", error_code=5000)
             fail(5000, UNAVAILABLE, 503)
-        answer = result.content
         usage = {
             "prompt_tokens": result.prompt_tokens,
             "completion_tokens": result.completion_tokens,
         }
-    references = []
+        answer, cited = split_citation(result.content, len(chunks))
+        if not answer:  # 只有引用行，等同于内容为空
+            log("error", error_code=5000, **usage)
+            fail(5000, UNAVAILABLE, 503)
+    seen, references = [], []
     if chunks and not is_no_hit_answer(answer):
         titles = {chunk.document_id: chunk.title for chunk in chunks}
-        references = [{"docId": doc_id, "title": title} for doc_id, title in titles.items()]
+        # 解析不到有效编号时退回显示全部检索结果
+        shown = {chunks[number - 1].document_id for number in cited} or set(titles)
+        # 入库保留全部送入过模型的文档供历史权限校验；对外只返回被引用的部分
+        seen = [
+            {"docId": doc_id, "title": title, "cited": doc_id in shown}
+            for doc_id, title in titles.items()
+        ]
+        references = public_references(seen)
 
     try:
-        conversation_id = save_turn(sessions, payload, user_id, club_id, answer, references)
+        conversation_id = save_turn(sessions, payload, user_id, club_id, answer, seen)
     except BusinessError as error:  # 例如调用模型期间对话已被删除
         log("error", error_code=error.code, **usage)
         raise
