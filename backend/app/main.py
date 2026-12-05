@@ -52,7 +52,8 @@ def create_app(
     app = FastAPI(title="校园社团管理核心 API", version="0.1.0", lifespan=lifespan)
     app.state.settings = settings
     app.state.llm = llm or LLMClient(settings)
-    # 先添加者在内层：超限响应仍经过 CORS，浏览器可以读到提示
+    # 顺序不能调换：add_middleware 后添加者在外层，因此请求先经过 CORS、再到 UploadSizeLimit，
+    # 超限拒绝响应经 CORS 返回并带 Access-Control-Allow-Origin，浏览器才能读到 1003 提示
     app.add_middleware(UploadSizeLimit)
     app.add_middleware(
         CORSMiddleware,

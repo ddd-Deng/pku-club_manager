@@ -4,6 +4,12 @@
 
 `POST /api/kb/documents` 在读取请求体和鉴权之前按请求头检查（实现见 `backend/app/upload_limit.py`）：`Content-Length` 超过 10551296 字节（10MB 加 64KB），或缺少合法的 `Content-Length`、使用分块传输时，直接返回 1003 并关闭连接。
 
+### 与 CORS 的加载顺序
+
+`app/main.py` 先 `add_middleware(UploadSizeLimit)`，再 `add_middleware(CORSMiddleware)`。后添加者在外层，请求依次经过 `CORSMiddleware` → `UploadSizeLimit` → 路由，因此拒绝响应也带 `Access-Control-Allow-Origin`（仅对 `CORS_ORIGINS` 中的来源）。顺序调换后，跨源部署的浏览器将读不到 1003 提示，只报网络错误；`tests/test_ai_upload_limit.py` 固定了该顺序。
+
+带 CORS 头只保证浏览器**有权读取**响应。服务器回应后会关闭连接，浏览器若仍在发送大文件，仍可能只报网络错误（尚未在真实浏览器中验证），所以前端应在上传前先检查文件大小。反向代理自己返回的 413 不经过应用，通常不带 CORS 头。
+
 它只能兜底，不能代替反向代理：
 
 - 只覆盖上传接口，其他接口没有应用层的请求体上限。

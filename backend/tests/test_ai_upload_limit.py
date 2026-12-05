@@ -8,11 +8,13 @@ import time
 
 import pytest
 import uvicorn
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.testclient import TestClient
 
 from app.config import Settings
 from app.documents import MAX_BYTES
 from app.main import create_app
+from app.upload_limit import UploadSizeLimit
 
 PATH = "/api/kb/documents"
 OVERHEAD = 64 * 1024
@@ -116,8 +118,6 @@ def test_rejection_keeps_cors_headers():
     ids=["at-limit", "list", "other-route"],
 )
 def test_other_requests_pass_through(method, path, headers):
-    from app.upload_limit import UploadSizeLimit
-
     reached = []
 
     async def inner(scope, receive, send):
@@ -139,8 +139,8 @@ def test_small_request_still_reaches_authentication():
         client.post(PATH, files={"file": ("a.txt", b"x")}, data={"visibility": "public"})
 
 
-def test_real_server_answers_from_headers_alone():
-    """只发送请求头、声明 500MB 但不发请求体：服务器应立即回应。"""
+def send_headers_only(extra: str = "", length: int = 500 * 1024 * 1024) -> bytes:
+    """启动真实 uvicorn，只发送请求头、声明很大的长度但不发请求体，返回完整响应。"""
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
@@ -156,17 +156,70 @@ def test_real_server_answers_from_headers_alone():
             time.sleep(0.05)
         with socket.create_connection(("127.0.0.1", port), timeout=5) as connection:
             connection.sendall(
-                f"POST {PATH} HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                f"POST {PATH} HTTP/1.1\r\nHost: 127.0.0.1\r\n{extra}"
                 "Content-Type: multipart/form-data; boundary=x\r\n"
-                f"Content-Length: {500 * 1024 * 1024}\r\n\r\n".encode()
+                f"Content-Length: {length}\r\n\r\n".encode()
             )
             response = b""
             while chunk := connection.recv(4096):  # 服务器回应后关闭连接
                 response += chunk
-        assert response.startswith(b"HTTP/1.1 200") and b'"code":1003' in response
+        return response
     finally:
         server.should_exit = True
         thread.join(timeout=5)
+
+
+def test_real_server_answers_from_headers_alone():
+    response = send_headers_only()
+    assert response.startswith(b"HTTP/1.1 200") and b'"code":1003' in response
+
+
+ORIGIN = "http://localhost:5173"
+
+
+def test_cors_is_outside_the_upload_limit():
+    """后添加的中间件在外层，user_middleware 按由外到内排列。"""
+    order = [item.cls for item in build_app().user_middleware]
+    assert order == [CORSMiddleware, UploadSizeLimit]
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [{"content-length": str(10**9)}, {"content-length": "9" * 5000}, {}],
+    ids=["too-large", "overlong", "no-length"],
+)
+def test_every_rejection_is_readable_by_an_allowed_origin(headers):
+    status, response_headers, body = call(build_app(), {"origin": ORIGIN, **headers})
+    assert (status, body["code"]) == (200, 1003)
+    assert response_headers[b"access-control-allow-origin"] == ORIGIN.encode()
+
+
+def test_rejection_does_not_open_cors_to_other_origins():
+    headers = {"origin": "https://elsewhere.invalid", "content-length": str(10**9)}
+    _, response_headers, body = call(build_app(), headers)
+    assert body["code"] == 1003
+    assert b"access-control-allow-origin" not in response_headers
+
+
+def test_real_server_rejection_carries_cors_headers():
+    response = send_headers_only(f"Origin: {ORIGIN}\r\n")
+    head, _, body = response.partition(b"\r\n\r\n")
+    assert f"access-control-allow-origin: {ORIGIN}".encode() in head.lower()
+    assert b'"code":1003' in body and "文件不能超过 10MB".encode() in body
+
+
+def test_preflight_for_upload_is_answered():
+    with TestClient(build_app()) as client:
+        response = client.options(
+            PATH,
+            headers={
+                "Origin": ORIGIN,
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "authorization,content-type",
+            },
+        )
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == ORIGIN
 
 
 @pytest.mark.parametrize(
