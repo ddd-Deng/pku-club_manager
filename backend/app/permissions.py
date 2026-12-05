@@ -3,7 +3,7 @@
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
-from sqlalchemy import ColumnElement, and_, or_, select, true
+from sqlalchemy import ColumnElement, and_, exists, or_, select, true
 from sqlalchemy.orm import Session
 
 from app.common import fail
@@ -30,22 +30,25 @@ class Scope:
 
 
 def allowed_scope(db: Session, user: User) -> Scope:
-    """按当前数据库记录计算范围。系统管理员在此没有任何额外权限。"""
-    levels = {
-        club_id: MEMBER_ROLE_LEVELS.get(role, PUBLIC_LEVEL)
-        for club_id, role in db.execute(
-            select(Member.club_id, Member.role).where(Member.user_id == user.id)
-        )
-    }
+    """按当前数据库记录计算范围。系统管理员在此没有任何额外权限。
+
+    Member 没有状态字段：退出或移除会删除记录，未通过的申请不会生成记录。
+    若以后增加成员状态，这里必须只统计有效成员。
+    """
+    levels: dict[str, int] = {}
+    for club_id, role in db.execute(
+        select(Member.club_id, Member.role).where(Member.user_id == user.id)
+    ):
+        level = MEMBER_ROLE_LEVELS.get(role, PUBLIC_LEVEL)
+        levels[club_id] = max(level, levels.get(club_id, PUBLIC_LEVEL))
     if user.role == "clubAdmin" and user.club_id:
         levels[user.club_id] = LEVELS["manager"]
     return Scope(levels)
 
 
-def chunk_filter(
-    scope: Scope, club_id: str | None = None, model: type[KbChunk] | type[KbDocument] = KbChunk
+def _visibility_filter(
+    scope: Scope, club_id: str | None, model: type[KbChunk] | type[KbDocument]
 ) -> ColumnElement[bool]:
-    """生成 SQL WHERE 条件。club_id 只缩小范围，不会提升级别。"""
     conditions = [model.visibility == "public"]
     for owned_id, level in sorted(scope.club_levels.items()):
         if level > PUBLIC_LEVEL:
@@ -55,6 +58,19 @@ def chunk_filter(
     return and_(model.club_id == club_id, allowed) if club_id else allowed
 
 
+def chunk_filter(scope: Scope, club_id: str | None = None) -> ColumnElement[bool]:
+    """片段检索的 SQL WHERE 条件。club_id 只缩小范围，不会提升级别。
+
+    条件关联 KbDocument 并要求 deleted_at 为空，已软删除文档的残留片段不会被检索到。
+    注意：片段上的 visibility（以及 club_id）是入库时从文档复制的，过滤以片段上的值为准。
+    日后如增加修改文档可见级别的接口，必须在同一事务内同步更新其全部片段。
+    """
+    live_document = exists().where(
+        KbDocument.id == KbChunk.document_id, KbDocument.deleted_at.is_(None)
+    )
+    return and_(_visibility_filter(scope, club_id, KbChunk), live_document)
+
+
 def document_list_filter(
     user: User, scope: Scope, club_id: str | None = None
 ) -> ColumnElement[bool]:
@@ -62,7 +78,7 @@ def document_list_filter(
     if user.role == "admin":
         visible = KbDocument.club_id == club_id if club_id else true()
     else:
-        visible = chunk_filter(scope, club_id, model=KbDocument)
+        visible = _visibility_filter(scope, club_id, KbDocument)
     return and_(KbDocument.deleted_at.is_(None), visible)
 
 

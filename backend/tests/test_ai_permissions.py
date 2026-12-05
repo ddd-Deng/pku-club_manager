@@ -4,8 +4,8 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.dialects import mysql
 
-from app.common import BusinessError, utcnow
-from app.models import KbChunk, KbDocument, Member, User
+from app.common import BusinessError, fail, utcnow
+from app.models import Application, KbChunk, KbDocument, Member, User
 from app.permissions import (
     LEVELS,
     Scope,
@@ -14,6 +14,7 @@ from app.permissions import (
     document_list_filter,
     require_club,
 )
+from tests.conftest import headers
 
 ALL = set(LEVELS)
 
@@ -32,6 +33,41 @@ def test_filter_is_sql_where_and_club_id_only_narrows():
     narrowed = sql(chunk_filter(Scope(), "c-2"))
     assert "kb_chunks.club_id = 'c-2'" in narrowed
     assert "'manager'" not in narrowed and "'member'" not in narrowed
+
+
+class RowsDb:
+    """按给定顺序返回成员行；唯一约束使真实库无法构造重复行。"""
+
+    def __init__(self, rows=()):
+        self.rows = list(rows)
+
+    def execute(self, query):
+        return self.rows
+
+    def get(self, model, key):
+        return None
+
+
+@pytest.mark.parametrize(
+    "roles",
+    [("owner", "member"), ("member", "owner"), ("officer", "owner", "member")],
+)
+def test_duplicate_member_rows_take_highest_level_in_any_order(roles):
+    user = User(id="u-x", role="student", club_id=None)
+    scope = allowed_scope(RowsDb(("c-1", role) for role in roles), user)
+    assert scope.level("c-1") == LEVELS["manager"]
+
+
+def test_fail_raises_instead_of_returning():
+    with pytest.raises(BusinessError) as error:
+        fail(1404, "社团不存在")
+    assert (error.value.code, error.value.status) == (1404, 200)
+
+
+def test_require_club_raises_1404_when_missing():
+    with pytest.raises(BusinessError) as error:
+        require_club(RowsDb(), "c-missing")
+    assert (error.value.code, error.value.status) == (1404, 200)
 
 
 @pytest.fixture
@@ -157,3 +193,48 @@ def test_unknown_club_is_not_found(sessions):
         with pytest.raises(BusinessError) as error:
             require_club(db, "c-missing")
     assert (error.value.code, error.value.status) == (1404, 200)
+
+
+@pytest.mark.mysql
+def test_soft_deleted_document_is_not_retrievable_even_with_chunks(knowledge):
+    with knowledge.begin() as db:
+        for doc_id in ("c-1-public", "c-1-manager"):
+            db.get(KbDocument, doc_id).deleted_at = utcnow()
+    with knowledge() as db:
+        remaining = set(db.scalars(select(KbChunk.document_id)))
+    assert {"c-1-public", "c-1-manager"} <= remaining  # 片段仍在
+    assert retrievable(knowledge, "u-club", "c-1") == docs("c-1", "member", "officer")
+    assert retrievable(knowledge, "u-student") == docs("c-2", "public")
+
+
+@pytest.mark.mysql
+@pytest.mark.parametrize("user_id", ["u-member", "u-officer"])
+def test_removed_member_falls_back_to_public(client, tokens, knowledge, user_id):
+    with knowledge() as db:
+        member_id = db.scalar(select(Member.id).where(Member.user_id == user_id))
+    response = client.put(
+        f"/api/clubs/c-1/members/{member_id}",
+        json={"action": "remove"},
+        headers=headers(tokens["owner"]),
+    )
+    assert response.json()["code"] == 0, response.json()
+    assert retrievable(knowledge, user_id, "c-1") == docs("c-1", "public")
+
+
+@pytest.mark.mysql
+def test_rejected_applicant_only_sees_public(client, tokens, knowledge):
+    applied = client.post(
+        "/api/clubs/c-1/applications",
+        json={"message": "演示申请"},
+        headers=headers(tokens["student"]),
+    ).json()
+    assert applied["code"] == 0, applied
+    rejected = client.put(
+        f"/api/clubs/c-1/applications/{applied['data']['id']}",
+        json={"action": "reject"},
+        headers=headers(tokens["owner"]),
+    ).json()
+    assert rejected["code"] == 0, rejected
+    with knowledge() as db:
+        assert db.get(Application, applied["data"]["id"]).status == "rejected"
+    assert retrievable(knowledge, "u-student", "c-1") == docs("c-1", "public")
