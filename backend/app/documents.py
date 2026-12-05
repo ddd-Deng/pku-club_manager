@@ -3,6 +3,7 @@
 import io
 import json
 import logging
+import os
 import subprocess
 import sys
 import threading
@@ -28,6 +29,9 @@ PDF_TIMEOUT_SECONDS = 30.0
 PDF_WORKER = ["-m", "app.pdf_worker"]
 # 同时解析的 pdf 数量上限，按服务进程计（部署使用单个 worker）
 PDF_MAX_CONCURRENT = 2
+# 解析子进程处理不可信文件，只传运行解释器所需的变量，不继承密钥和数据库配置。
+# SYSTEMROOT 为 Windows 启动 Python 所需；LD_LIBRARY_PATH 供动态链接的解释器查找自身库
+PDF_ENV_ALLOWED = ("PATH", "SYSTEMROOT", "LD_LIBRARY_PATH")
 PDF_SLOTS = threading.BoundedSemaphore(PDF_MAX_CONCURRENT)
 PACKAGE_ROOT = Path(__file__).resolve().parent.parent
 CHUNK_SIZE = 500
@@ -102,6 +106,7 @@ def _run_pdf_worker(data: bytes, max_pages: int, timeout: float) -> list[str]:
             stderr=subprocess.DEVNULL,  # 解析库的错误信息可能带有文件内容
             timeout=timeout,
             cwd=PACKAGE_ROOT,
+            env={name: os.environ[name] for name in PDF_ENV_ALLOWED if name in os.environ},
             check=False,
         )
     except subprocess.TimeoutExpired:

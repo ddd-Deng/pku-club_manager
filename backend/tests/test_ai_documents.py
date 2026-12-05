@@ -1,5 +1,7 @@
 """文档校验、解析与切片。"""
 
+import json
+import os
 import subprocess
 import sys
 import threading
@@ -250,3 +252,35 @@ def test_known_limitation_damaged_utf8_may_be_ingested_as_garbled_text():
         damaged.decode("utf-8")
     text = extract_text(".txt", damaged)
     assert text and "中文" not in text
+
+
+SECRET_VARIABLES = {
+    "LLM_API_KEY": "fake-key-for-test",
+    "LLM_BASE_URL": "https://llm.invalid/v1",
+    "DATABASE_URL": "mysql+pymysql://u:fake-password@127.0.0.1:1/campus_club",
+    "TEST_DATABASE_URL": "mysql+pymysql://u:fake-password@127.0.0.1:1/campus_club_test",
+    "TOKEN_SECRET": "fake-token-secret-fake-token-secret",
+    "SOME_OTHER_SECRET": "fake-other-secret",
+}
+# 解释器启动时可能自行补充，不来自父进程
+SET_BY_RUNTIME = {"LC_CTYPE", "__CF_USER_TEXT_ENCODING"}
+DUMP_ENVIRONMENT = """
+import json, os, sys
+sys.stdin.buffer.read()
+print(json.dumps([json.dumps(dict(os.environ))]))
+"""
+
+
+def test_pdf_parser_does_not_inherit_secrets(monkeypatch):
+    for name, value in SECRET_VARIABLES.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(documents, "PDF_WORKER", ["-c", DUMP_ENVIRONMENT])
+    environment = json.loads(extract_text(".pdf", blank_pdf_bytes()))
+    assert not set(SECRET_VARIABLES) & set(environment)
+    assert set(environment) <= set(documents.PDF_ENV_ALLOWED) | SET_BY_RUNTIME
+    assert not any(value in str(environment) for value in SECRET_VARIABLES.values())
+    assert environment.get("PATH") == os.environ.get("PATH")
+
+
+def test_pdf_environment_allowlist_has_nothing_sensitive():
+    assert set(documents.PDF_ENV_ALLOWED) == {"PATH", "SYSTEMROOT", "LD_LIBRARY_PATH"}
