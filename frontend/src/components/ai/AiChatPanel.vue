@@ -19,8 +19,10 @@ const canSend = computed(
 )
 
 function onKeydown(event: Event): void {
-  // 中文输入法选词时的回车不发送；Shift+Enter 换行
-  if (!(event instanceof KeyboardEvent) || event.isComposing || event.shiftKey) return
+  // 中文输入法选词时的回车不发送（Safari 此时 isComposing 可能为 false，但 keyCode 为 229）；
+  // Shift+Enter 换行
+  if (!(event instanceof KeyboardEvent) || event.shiftKey) return
+  if (event.isComposing || event.keyCode === 229) return
   event.preventDefault()
   void chat.send()
 }
