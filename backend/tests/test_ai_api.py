@@ -329,6 +329,51 @@ def test_history_drops_turns_citing_documents_no_longer_visible(client, llm, lib
     assert detail["messages"][1]["content"] == "旧回答-引用了成员资料"  # 本人仍可查看
 
 
+@pytest.fixture
+def member_conversation(client, llm, library):
+    """学生入社后的对话：公开轮次 → 引用成员资料的轮次 → 只引用公开资料但复述内容的轮次。"""
+    with library.begin() as db:
+        db.add(Member(id="m-temp", club_id="c-1", user_id="u-student", role="member"))
+        add_document(db, "venue", "摄影展地点在东区展厅 VENUE-MARK")
+    token = login(client, "2024001")
+    llm.answer = "展厅在东区-EARLIER"
+    first = data(ask(client, token, "摄影展地点"))
+    assert {ref["docId"] for ref in first["references"]} == {"venue"}
+    conversation = first["conversationId"]
+
+    def say(question, answer):
+        llm.answer = answer
+        return data(ask(client, token, question, conversationId=conversation))
+
+    cited = {ref["docId"] for ref in say("社团例会签到", "签到表内容-RESTRICTED")["references"]}
+    assert "inner" in cited
+    echoed = say("摄影展地点复述", "复述刚才的签到表内容-ECHO")
+    assert {ref["docId"] for ref in echoed["references"]} == {"venue"}
+    with library.begin() as db:
+        db.delete(db.get(Member, "m-temp"))
+    return say
+
+
+def sent_history(llm) -> str:
+    return str(llm.calls[-1][1:-1])
+
+
+def test_history_is_cut_from_the_first_dropped_turn(llm, member_conversation):
+    member_conversation("摄影展地点", "新回答")
+    history = sent_history(llm)
+    assert "EARLIER" in history  # 之前的轮次保留
+    assert "RESTRICTED" not in str(llm.calls[-1]) and "ECHO" not in str(llm.calls[-1])
+    assert len(llm.calls[-1]) == 4  # system、保留的一问一答、当前问题
+
+
+def test_history_stays_cut_after_the_dropped_turn_leaves_the_window(llm, member_conversation):
+    for number in range(7):
+        member_conversation("摄影展地点", f"之后的回答{number}-LATER")
+        assert "LATER" not in sent_history(llm) and "ECHO" not in sent_history(llm)
+    # 引用无权资料的轮次此时已不在最近 10 条内
+    assert len(llm.calls[-1]) == 2
+
+
 def test_conversation_club_id_mismatch_returns_1003(client, tokens, library):
     scoped = data(ask(client, tokens["student"], clubId="c-1"))["conversationId"]
     open_one = data(ask(client, tokens["student"]))["conversationId"]

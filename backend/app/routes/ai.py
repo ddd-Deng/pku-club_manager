@@ -48,24 +48,23 @@ def messages_of(db: Session, conversation_id: str) -> Sequence[AiMessage]:
 
 
 def usable_history(db: Session, scope: Scope, conversation_id: str) -> list[tuple[str, str]]:
-    """最近 10 条消息；引用了当前无权访问或已删除文档的问答轮次整轮丢弃。"""
-    recent = list(
-        db.scalars(
-            select(AiMessage)
-            .where(AiMessage.conversation_id == conversation_id)
-            .order_by(AiMessage.seq.desc())
-            .limit(HISTORY_MESSAGES)
-        )
-    )[::-1]
-    cited = {ref["docId"] for message in recent for ref in message.refs}
+    """最近 10 条消息中，位于第一个失效轮次之前的部分。
+
+    引用了当前无权访问或已删除文档的轮次，以及它之后的全部轮次都不再发给模型：
+    后续回答可能复述过其中内容。截断点按整个对话判断，失效轮次滑出最近 10 条后仍然有效。
+    """
+    messages = messages_of(db, conversation_id)
+    cited = {ref["docId"] for message in messages for ref in message.refs}
     visible = set(
         db.scalars(select(KbDocument.id).where(KbDocument.id.in_(cited), document_filter(scope)))
     )
-    history = []
-    for question, answer in zip(recent[::2], recent[1::2], strict=False):
-        if all(ref["docId"] in visible for ref in answer.refs):
-            history += [(question.role, question.content), (answer.role, answer.content)]
-    return history
+    usable = 0
+    for answer in messages[1::2]:
+        if not all(ref["docId"] in visible for ref in answer.refs):
+            break
+        usable += 2
+    window_start = max(len(messages) - HISTORY_MESSAGES, 0)
+    return [(message.role, message.content) for message in messages[window_start:usable]]
 
 
 @router.post("/chat")
