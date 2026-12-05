@@ -81,6 +81,11 @@ def current_user(user: Annotated[User | None, Depends(optional_user)]) -> User:
     return user
 
 
+def authenticate(request: Request, db: Session) -> User:
+    """供自行管理事务的接口使用：在给定会话内完成与 current_user 相同的校验。"""
+    return current_user(optional_user(request, db))
+
+
 def student_user(user: Annotated[User, Depends(current_user)]) -> User:
     if user.role not in ("student", "clubAdmin"):
         fail(403, "当前角色不能申请入社或报名活动", 403)

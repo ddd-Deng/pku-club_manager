@@ -6,8 +6,11 @@ from sqlalchemy.orm import Session
 from app.common import iso, plain_text
 from app.models import (
     Activity,
+    AiConversation,
+    AiMessage,
     Application,
     Club,
+    KbDocument,
     Member,
     Notification,
     Registration,
@@ -179,5 +182,39 @@ def venue_reservation_data(db: Session, item: VenueReservation) -> dict:
         "status": item.status,
         "comment": item.comment,
         "reviewedAt": iso(item.reviewed_at),
+        "createdAt": iso(item.created_at),
+    }
+
+
+def kb_document_data(db: Session, document: KbDocument) -> dict:
+    """只含元数据，不含正文或片段。"""
+    return {
+        "id": document.id,
+        "clubId": document.club_id,
+        "clubName": db.get(Club, document.club_id).name,
+        "title": document.title,
+        "size": document.size,
+        "visibility": document.visibility,
+        "uploadedBy": db.get(User, document.uploaded_by).name,
+        "uploadedAt": iso(document.created_at),
+    }
+
+
+def conversation_data(item: AiConversation) -> dict:
+    return {
+        "id": item.id,
+        "title": item.title,
+        "clubId": item.club_id,
+        "createdAt": iso(item.created_at),
+        "updatedAt": iso(item.updated_at),
+    }
+
+
+def message_data(item: AiMessage) -> dict:
+    return {
+        "id": item.id,
+        "role": item.role,
+        "content": item.content,
+        "references": item.refs,
         "createdAt": iso(item.created_at),
     }

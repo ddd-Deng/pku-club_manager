@@ -13,12 +13,18 @@ from app.common import BusinessError, iso, ok, utcnow
 from app.config import Settings
 from app.db import session_factory
 from app.jobs import finish_loop
-from app.routes import activities, admin, auth, clubs, notifications, users, venues
+from app.llm_client import ChatModel, LLMClient
+from app.routes import activities, admin, ai, auth, clubs, kb, notifications, users, venues
 
 logger = logging.getLogger(__name__)
 
 
-def create_app(settings: Settings | None = None, sessions=None, run_jobs: bool = True) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    sessions=None,
+    run_jobs: bool = True,
+    llm: ChatModel | None = None,
+) -> FastAPI:
     settings = settings or Settings()
 
     @asynccontextmanager
@@ -44,6 +50,7 @@ def create_app(settings: Settings | None = None, sessions=None, run_jobs: bool =
 
     app = FastAPI(title="校园社团管理核心 API", version="0.1.0", lifespan=lifespan)
     app.state.settings = settings
+    app.state.llm = llm or LLMClient(settings)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
@@ -97,6 +104,8 @@ def create_app(settings: Settings | None = None, sessions=None, run_jobs: bool =
         activities.router,
         notifications.router,
         venues.router,
+        kb.router,
+        ai.router,
     ):
         app.include_router(router)
     return app
