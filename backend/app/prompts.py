@@ -15,12 +15,21 @@ SYSTEM_PROMPT = f"""你是校园社团知识库的问答助手。必须遵守以
 5. 回答末尾列出引用的资料标题。"""
 
 
+# 提示词用【】作分隔标记。资料中的这两个字符一律替换，使其无法伪造或提前结束任何段落
+NEUTRALIZE = str.maketrans("【】", "〔〕")
+
+
+def neutralize(text: str) -> str:
+    return text.translate(NEUTRALIZE)
+
+
 def build_messages(
     question: str, chunks: Sequence[Chunk], history: Sequence[tuple[str, str]] = ()
 ) -> list[dict[str, str]]:
     """history 为按顺序的 (role, content)；调用方须先按当前权限过滤。"""
     material = "\n\n".join(
-        f"[{number}] 标题：{chunk.title}\n{chunk.content}" for number, chunk in enumerate(chunks, 1)
+        f"[{number}] 标题：{neutralize(chunk.title)}\n{neutralize(chunk.content)}"
+        for number, chunk in enumerate(chunks, 1)
     )
     return [
         {"role": "system", "content": SYSTEM_PROMPT},
