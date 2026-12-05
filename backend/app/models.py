@@ -181,6 +181,95 @@ class VenueReservation(Record, Base):
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime)
 
 
+class KbDocument(Record, Base):
+    __tablename__ = "kb_documents"
+    __table_args__ = (
+        CheckConstraint(
+            "visibility IN ('public','member','officer','manager')",
+            name="ck_kb_documents_visibility",
+        ),
+    )
+    club_id: Mapped[str] = mapped_column(ForeignKey("clubs.id"), index=True)
+    title: Mapped[str] = mapped_column(String(255))
+    filename: Mapped[str] = mapped_column(String(255))
+    size: Mapped[int]
+    visibility: Mapped[str] = mapped_column(String(20))
+    uploaded_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class KbChunk(Record, Base):
+    """文档的文本片段；club_id 与 visibility 从所属文档复制，供检索时直接过滤。"""
+
+    __tablename__ = "kb_chunks"
+    __table_args__ = (
+        CheckConstraint(
+            "visibility IN ('public','member','officer','manager')",
+            name="ck_kb_chunks_visibility",
+        ),
+        Index(
+            "ft_kb_chunks_content", "content", mysql_prefix="FULLTEXT", mysql_with_parser="ngram"
+        ),
+    )
+    document_id: Mapped[str] = mapped_column(ForeignKey("kb_documents.id"), index=True)
+    club_id: Mapped[str] = mapped_column(ForeignKey("clubs.id"), index=True)
+    visibility: Mapped[str] = mapped_column(String(20))
+    chunk_index: Mapped[int]
+    content: Mapped[str] = mapped_column(Text)
+
+
+class AiConversation(Record, Base):
+    __tablename__ = "ai_conversations"
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    club_id: Mapped[str | None] = mapped_column(ForeignKey("clubs.id"))
+    title: Mapped[str] = mapped_column(String(100))
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class AiMessage(Record, Base):
+    __tablename__ = "ai_messages"
+    __table_args__ = (
+        CheckConstraint("role IN ('user','assistant')", name="ck_ai_messages_role"),
+        UniqueConstraint("conversation_id", "seq", name="uq_ai_messages_conversation_seq"),
+    )
+    conversation_id: Mapped[str] = mapped_column(ForeignKey("ai_conversations.id"), index=True)
+    # 对话内递增序号：同一秒写入的消息也能稳定排序
+    seq: Mapped[int]
+    role: Mapped[str] = mapped_column(String(20))
+    content: Mapped[str] = mapped_column(Text)
+    refs: Mapped[list] = mapped_column("references", JSON, default=list)
+
+
+class AiAuditLog(Record, Base):
+    """AI 调用审计：只追加，只存 id、数字和枚举值。"""
+
+    __tablename__ = "ai_audit_logs"
+    __table_args__ = (
+        CheckConstraint(
+            "action IN ('chat','search','kb_upload','kb_delete','conversation_delete')",
+            name="ck_ai_audit_logs_action",
+        ),
+        CheckConstraint(
+            "status IN ('ok','no_hit','denied','error')", name="ck_ai_audit_logs_status"
+        ),
+        Index("ix_ai_audit_logs_created_at", "created_at"),
+    )
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    # 不建外键：被审计的社团或对话删除后，记录仍需保留
+    club_id: Mapped[str | None] = mapped_column(String(36), index=True)
+    conversation_id: Mapped[str | None] = mapped_column(String(36))
+    action: Mapped[str] = mapped_column(String(30))
+    status: Mapped[str] = mapped_column(String(10))
+    error_code: Mapped[int | None]
+    hit_count: Mapped[int] = mapped_column(default=0)
+    ref_doc_ids: Mapped[list] = mapped_column(JSON, default=list)
+    question_length: Mapped[int] = mapped_column(default=0)
+    model: Mapped[str | None] = mapped_column(String(100))
+    latency_ms: Mapped[int] = mapped_column(default=0)
+    prompt_tokens: Mapped[int | None]
+    completion_tokens: Mapped[int | None]
+
+
 # Explicit MySQL options for all tables, including migration-created tables.
 for table in Base.metadata.tables.values():
     table.dialect_options["mysql"]["engine"] = "InnoDB"
