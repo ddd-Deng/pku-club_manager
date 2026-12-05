@@ -23,6 +23,8 @@ class Settings(BaseSettings):
     llm_timeout_seconds: float = Field(default=60, gt=0)
     # 全文检索相关度须大于该值
     kb_min_score: float = Field(default=0, ge=0)
+    # 问答时送入提示词的片段数
+    kb_top_k: int = Field(default=3, ge=1, le=20)
     # pdf 页数上限：解析后文字上限为 100 万字符，按每页约 2000 字即约 500 页
     kb_pdf_max_pages: int = Field(default=500, ge=1)
     # pdf 解析时间上限：须明显短于前端上传超时（60 秒），为传输和入库留出余量

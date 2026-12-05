@@ -221,6 +221,7 @@ def test_admin_chat_never_retrieves_other_clubs_member_officer_or_manager(
 
 
 def test_owner_retrieves_all_levels_of_own_club_only(client, llm, tokens, library):
+    client.app.state.settings.kb_top_k = 5  # 需同时看到四个级别
     data(ask(client, tokens["owner"]))
     assert marks_sent(llm) == set(MARKS) - {"OTHER-MARK"}
 
@@ -303,6 +304,22 @@ def test_reasoning_content_never_reaches_response_logs_or_database(sessions, lib
         assert thought not in str(db.scalars(select(AiMessage.content)).all())
 
 
+def numbered_materials(llm) -> int:
+    return len(re.findall(r"^\[\d+\] 标题：", llm.calls[-1][-1]["content"], re.M))
+
+
+def test_three_chunks_are_sent_by_default_and_the_number_is_configurable(
+    client, llm, tokens, library
+):
+    assert Settings(_env_file=None).kb_top_k == 3
+    data(ask(client, tokens["owner"]))  # 社长可见 4 份匹配资料
+    assert numbered_materials(llm) == 3
+    for top_k in (1, 4):
+        client.app.state.settings.kb_top_k = top_k
+        data(ask(client, tokens["owner"]))
+        assert numbered_materials(llm) == top_k
+
+
 # 引用来源
 
 
@@ -331,6 +348,7 @@ def cite(sessions, library):
     def run(template, question="社团例会时间"):
         test_client = app_client(sessions, CitingLLM(template))
         test_client.__enter__()
+        test_client.app.state.settings.kb_top_k = 5  # 让社长的四份资料都进入提示词
         clients.append(test_client)
         token = login(test_client, "2021002")
         result = data(ask(test_client, token, question))

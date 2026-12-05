@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from app.models import KbChunk, KbDocument
 from app.permissions import Scope, chunk_filter, document_filter
 
-TOP_K = 5
+TOP_K = 3
 SEARCH_LIMIT = 20
 # 同一文档可能占据多个靠前片段，检索文档时多取一些再去重
 SEARCH_CHUNKS = 100

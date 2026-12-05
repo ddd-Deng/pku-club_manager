@@ -100,7 +100,7 @@ def chat(payload: AiChatPayload, request: Request):
             )
             fail(5000, NOT_ENABLED, 503)
         scope = allowed_scope(db, user)
-        chunks = search(db, scope, question, club_id, min_score=settings.kb_min_score)
+        chunks = search(db, scope, question, club_id, settings.kb_top_k, settings.kb_min_score)
         history = (
             usable_history(db, scope, payload.conversation_id) if payload.conversation_id else []
         )
