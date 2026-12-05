@@ -128,3 +128,39 @@
 - **待人工审核：权限相关代码**。本阶段改动了 `permissions.py`，新增 `retrieval.py`、`routes/kb.py`、`routes/ai.py`、审计接入与 `security.authenticate`。合并到 `main` 之前须人工审查，AI 不自行合并。结论：（由人工填写）
 - **【待确认】**：上线前的每用户每日提问上限；社团管理者能否查看本社团审计；审计保留期。
 - **没做／没做完**：界面（阶段 3）；`CLAUDE.md`、README、`ai-workflow-frontend.md` 等说明更新（阶段 4）；未用真实模型验证；未推送、未合并、未改写历史。
+
+## 阶段 2 审查修订 · 2026-12-05 · 上传请求体大小限制
+
+- **任务（原话摘要）**：“审阅发现一处问题:POST /api/kb/documents 在 FastAPI 解析完整个 multipart 请求之后才执行 authenticate 和权限校验,未登录或无权限的请求也能先上传超大文件”。要求请求体解析前检查 `Content-Length` 并测试；在 docs 写明反向代理上限；评估删除接口的存在性泄露并给出改法，等决定后实施。不 push。
+- **回顾**：阶段 2 的测试记录把“请求体在鉴权前被完整接收”列为未覆盖风险，但没有作为待决问题提出，应当提出。
+- **处理**：新增纯 ASGI 中间件 `UploadSizeLimit`，只作用于该上传接口，上限 `MAX_BYTES` 加 64KB；返回 HTTP 200／1003 并带 `Connection: close`；放在 CORS 内层，浏览器能读到提示。放弃：在路由或依赖里检查（那时请求体已解析完）；边读边计数（FastAPI 会把中途抛出的异常转成非契约的 400）——此项为依据框架行为的判断，未实际试验。
+- **超出原要求的部分，需确认**：缺少合法 `Content-Length` 或带 `Transfer-Encoding` 的上传同样返回 1003。只检查 `Content-Length` 时分块传输可绕过限制。契约 7.1 已写明。
+- **改动文件与 commit**：`3e34af4`：`backend/app/upload_limit.py`、`backend/app/main.py`、`backend/tests/test_ai_upload_limit.py`、`docs/api.md`；`ba5bc9c`：`docs/deployment-limits.md`
+- **剩余风险**：限额内的未登录请求仍会被完整接收后才返回 401；并发与频率未限制；课程演示站点没有反向代理。
+
+### 评估：删除接口泄露文档 id 是否存在（**未实施，等待决定**）
+
+- **现状**：`DELETE /api/kb/documents/{id}` 对不存在或已删除的文档返回 HTTP 200／1404，对无权管理的现存文档返回 HTTP 403／403。任何登录用户拿到一个 id 即可判断它是否对应现存文档。
+- **影响程度**：较低。id 为随机 UUID，无法枚举；泄露的只是“某个已知 id 仍然存在”，不含标题、社团或内容。可能知道 id 的情形：退社前见过列表、他人转发过引用。
+- **建议改法**：查到文档后若调用者无管理权限，仍记 `denied` 审计（审计仅 admin 可见），但对外返回与不存在完全一致的 HTTP 200／1404“文档不存在”。在 `routes/kb.py` 中于审计之外层做转换：
+
+  ```python
+  @contextmanager
+  def hidden_when_forbidden() -> Iterator[None]:
+      """删除接口：无权管理与不存在对外不可区分。"""
+      try:
+          yield
+      except BusinessError as error:
+          if error.code == 403:
+              fail(1404, "文档不存在")
+          raise
+
+  # delete_document 中：转换须在最外层，使 audited_denial 先看到 403 并记录
+  with hidden_when_forbidden(), audited_denial(sessions, "kb_delete", who), sessions.begin() as db:
+      ...
+  ```
+
+- **连带改动**：契约 7.3 与 7.0 的状态码说明；mock 的删除处理；`test_club_admin_cannot_upload_or_delete_for_another_club`、`test_denied_upload_and_delete_write_denied` 的预期；上传接口保持 403 不变。
+- **与既有决定的关系**：阶段 0 的 Q1 答复为“上传/删除无权限仍返回 403”，实施本改法即修改删除部分。现有其他接口（如删除他社活动）仍返回 403。
+- **备选**：对按本人级别看得到该文档的用户保留 403，仅对看不到的返回 1404。提示更友好，但多一次可见性判断。
+- **待人工审核**：`upload_limit.py`；删除接口改法的决定。结论：（由人工填写）
