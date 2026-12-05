@@ -76,7 +76,9 @@ def upload_document(
     extension = extension_of(filename)
     data = file.file.read(MAX_BYTES + 1)
     check_size(data)
-    pieces = split_text(extract_text(extension, data))
+    settings = request.app.state.settings
+    text = extract_text(extension, data, settings.kb_pdf_max_pages, settings.kb_pdf_timeout_seconds)
+    pieces = split_text(text)
 
     with audited_denial(sessions, "kb_upload", who), sessions.begin() as db:
         user = authenticate(request, db)

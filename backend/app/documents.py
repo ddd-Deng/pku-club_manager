@@ -1,16 +1,19 @@
 """知识库文档的校验、文本解析与切片。只在内存中处理，不按文件名访问磁盘。"""
 
 import io
+import json
 import logging
+import subprocess
+import sys
 import unicodedata
 import zipfile
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 from docx import Document
 from docx.table import Table
-from pypdf import PdfReader
 
 from app.common import fail
+from app.pdf_worker import TOO_MANY_PAGES
 
 EXTENSIONS = (".pdf", ".docx", ".md", ".txt")
 MAX_BYTES = 10 * 1024 * 1024
@@ -18,12 +21,20 @@ MAX_CHARS = 1_000_000
 # docx 是压缩包：限制解压总量，避免很小的文件展开后耗尽内存
 MAX_DOCX_UNZIPPED = 50 * 1024 * 1024
 MAX_NAME = 255
+# 默认值与理由见 config.py
+PDF_MAX_PAGES = 500
+PDF_TIMEOUT_SECONDS = 30.0
+PDF_WORKER = ["-m", "app.pdf_worker"]
+PACKAGE_ROOT = Path(__file__).resolve().parent.parent
 CHUNK_SIZE = 500
 CHUNK_OVERLAP = 50
 
 # 解析库的警告可能带有文件内容
 for noisy in ("pypdf", "docx"):
     logging.getLogger(noisy).setLevel(logging.CRITICAL)
+
+
+PARSE_FAILED = "文件解析失败，请确认文件完好且与扩展名一致（文本文件须为 UTF-8）"
 
 
 def sanitize_filename(name: str | None) -> str:
@@ -63,9 +74,26 @@ def check_docx_size(data: bytes) -> None:
         fail(1003, "docx 文件解压后超过 50 MB")
 
 
-def _pdf_parts(data: bytes):
-    for page in PdfReader(io.BytesIO(data)).pages:
-        yield page.extract_text() or ""
+def pdf_parts(data: bytes, max_pages: int, timeout: float) -> list[str]:
+    """在子进程中解析；超时后子进程被终止。"""
+    command = [sys.executable, *PDF_WORKER, str(max_pages), str(MAX_CHARS)]
+    try:
+        result = subprocess.run(
+            command,
+            input=data,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,  # 解析库的错误信息可能带有文件内容
+            timeout=timeout,
+            cwd=PACKAGE_ROOT,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        fail(1003, "pdf 解析超时，请拆分或简化文件后重试")
+    if result.returncode == TOO_MANY_PAGES:
+        fail(1003, f"pdf 页数超过 {max_pages} 页")
+    if result.returncode != 0:
+        fail(1003, PARSE_FAILED)
+    return json.loads(result.stdout)
 
 
 def _docx_parts(data: bytes):
@@ -81,23 +109,37 @@ def _plain_parts(data: bytes):
     yield data.decode("utf-8-sig")
 
 
-PARSERS = {".pdf": _pdf_parts, ".docx": _docx_parts, ".md": _plain_parts, ".txt": _plain_parts}
+PARSERS = {".docx": _docx_parts, ".md": _plain_parts, ".txt": _plain_parts}
 
 
-def extract_text(extension: str, data: bytes) -> str:
-    if extension == ".docx":
-        check_docx_size(data)
+def collect(source) -> tuple[list[str], int]:
+    """累计到超过字符上限即停止。"""
     parts: list[str] = []
     length = 0
-    try:
-        for part in PARSERS[extension](data):
-            length += len(part)
-            if length > MAX_CHARS:
-                break
-            parts.append(part)
-    except Exception:
-        # 解析库的异常信息可能包含文件内容，不向外传递
-        fail(1003, "文件解析失败，请确认文件完好且与扩展名一致（文本文件须为 UTF-8）")
+    for part in source:
+        length += len(part)
+        if length > MAX_CHARS:
+            break
+        parts.append(part)
+    return parts, length
+
+
+def extract_text(
+    extension: str,
+    data: bytes,
+    pdf_max_pages: int = PDF_MAX_PAGES,
+    pdf_timeout: float = PDF_TIMEOUT_SECONDS,
+) -> str:
+    if extension == ".pdf":
+        parts, length = collect(pdf_parts(data, pdf_max_pages, pdf_timeout))
+    else:
+        if extension == ".docx":
+            check_docx_size(data)
+        try:
+            parts, length = collect(PARSERS[extension](data))
+        except Exception:
+            # 解析库的异常信息可能包含文件内容，不向外传递
+            fail(1003, PARSE_FAILED)
     if length > MAX_CHARS:
         fail(1003, "文件中的文字超过 100 万字符")
     text = "\n".join(parts).replace("\r\n", "\n").replace("\r", "\n")

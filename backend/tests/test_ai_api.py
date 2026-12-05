@@ -14,7 +14,7 @@ from app.models import AiConversation, AiMessage, KbChunk, KbDocument, Member
 from tests.conftest import headers
 from tests.fake_llm import FakeLLM, completion, mock_client
 from tests.kb_data import add_document, add_user
-from tests.kb_files import blank_pdf_bytes, docx_bytes
+from tests.kb_files import blank_pages_pdf_bytes, blank_pdf_bytes, docx_bytes
 
 pytestmark = pytest.mark.mysql
 
@@ -142,6 +142,12 @@ def test_upload_requires_login(client):
 def test_upload_rejects_invalid_files(client, sessions, tokens, content, name, form):
     expect(upload(client, tokens["owner"], content, name, **form), 200, 1003)
     assert count(sessions, KbDocument) == 0
+
+
+def test_upload_applies_configured_pdf_page_limit(client, sessions, tokens):
+    client.app.state.settings.kb_pdf_max_pages = 2
+    body = expect(upload(client, tokens["owner"], blank_pages_pdf_bytes(3), "多页.pdf"), 200, 1003)
+    assert "超过 2 页" in body["message"] and count(sessions, KbDocument) == 0
 
 
 def test_unknown_club_id_returns_1404(client, tokens):

@@ -927,7 +927,7 @@
 
 - `title` 为净化后的文件名（去除路径与控制字符），最长 255。
 - 请求体大小在读取请求体和鉴权之前按请求头检查：`Content-Length` 超过 10551296 字节（10MB 加 64KB 的 multipart 余量）时直接返回 HTTP 200／1003「文件不能超过 10MB」并关闭连接；缺少合法的 `Content-Length` 或使用分块传输（带 `Transfer-Encoding`）返回 HTTP 200／1003「上传请求必须带有 Content-Length」。这两种情况下未登录请求同样得到 1003。浏览器以 `FormData` 上传时会自动带 `Content-Length`。
-- 错误码：1003 缺少字段、`visibility` 非法、扩展名不支持、超过 10MB、空文件、解析失败、提取不到文字（如扫描版 pdf）、提取文字超过 100 万字符、docx 解压后总量超过 50 MB；HTTP 403／403 无管理权限；HTTP 200／1404 社团不存在
+- 错误码：1003 缺少字段、`visibility` 非法、扩展名不支持、超过 10MB、空文件、解析失败、提取不到文字（如扫描版 pdf）、提取文字超过 100 万字符、docx 解压后总量超过 50 MB、pdf 页数超过上限（默认 500 页，`KB_PDF_MAX_PAGES`）、pdf 解析超时（默认 30 秒，`KB_PDF_TIMEOUT_SECONDS`）；HTTP 403／403 无管理权限；HTTP 200／1404 社团不存在
 
 ### 7.2 GET /api/kb/documents — 知识库文档列表（分页）
 

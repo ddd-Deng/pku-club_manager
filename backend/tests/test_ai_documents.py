@@ -1,8 +1,12 @@
 """文档校验、解析与切片。"""
 
+import subprocess
+
 import pytest
 
+from app import documents
 from app.common import BusinessError
+from app.config import Settings
 from app.documents import (
     MAX_BYTES,
     MAX_CHARS,
@@ -14,6 +18,7 @@ from app.documents import (
     split_text,
 )
 from tests.kb_files import (
+    blank_pages_pdf_bytes,
     blank_pdf_bytes,
     docx_bytes,
     padded_docx_bytes,
@@ -118,3 +123,39 @@ def test_docx_unzipped_size_limit():
 
 def test_docx_with_understated_size_is_not_expanded_beyond_the_claim():
     assert "解析失败" in rejected(extract_text, ".docx", understated_docx_bytes())
+
+
+def test_pdf_limits_have_documented_defaults():
+    settings = Settings(_env_file=None)
+    assert (settings.kb_pdf_max_pages, settings.kb_pdf_timeout_seconds) == (500, 30)
+
+
+def test_pdf_page_limit():
+    data = blank_pages_pdf_bytes(3)
+    assert "超过 2 页" in rejected(lambda: extract_text(".pdf", data, pdf_max_pages=2))
+    # 恰好在上限内：通过页数检查，只因没有文字被拒绝
+    assert "提取到文字" in rejected(lambda: extract_text(".pdf", data, pdf_max_pages=3))
+
+
+def test_pdf_parse_timeout_kills_the_parser(monkeypatch):
+    # 让子进程卡住，模拟某一页解析不返回
+    monkeypatch.setattr(
+        documents, "PDF_WORKER", ["-c", "import sys, time; sys.stdin.buffer.read(); time.sleep(60)"]
+    )
+    started: list[subprocess.Popen] = []
+    original = subprocess.Popen
+
+    class Recording(original):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            started.append(self)
+
+    monkeypatch.setattr(subprocess, "Popen", Recording)
+    message = rejected(lambda: extract_text(".pdf", blank_pdf_bytes(), pdf_timeout=0.5))
+    assert "解析超时" in message
+    assert len(started) == 1 and started[0].poll() is not None  # 子进程已结束
+
+
+def test_pdf_worker_crash_is_a_parse_failure(monkeypatch):
+    monkeypatch.setattr(documents, "PDF_WORKER", ["-c", "raise SystemExit(9)"])
+    assert "解析失败" in rejected(extract_text, ".pdf", blank_pdf_bytes())
