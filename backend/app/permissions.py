@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from sqlalchemy import ColumnElement, and_, exists, or_, select, true
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from app.common import fail
 from app.models import Club, KbChunk, KbDocument, Member, User
@@ -65,20 +65,24 @@ def chunk_filter(scope: Scope, club_id: str | None = None) -> ColumnElement[bool
     注意：片段上的 visibility（以及 club_id）是入库时从文档复制的，过滤以片段上的值为准。
     日后如增加修改文档可见级别的接口，必须在同一事务内同步更新其全部片段。
     """
-    live_document = exists().where(
-        KbDocument.id == KbChunk.document_id, KbDocument.deleted_at.is_(None)
-    )
+    # 使用别名：外层查询即使也关联了 KbDocument，子查询仍独立成立
+    owner = aliased(KbDocument)
+    live_document = exists().where(owner.id == KbChunk.document_id, owner.deleted_at.is_(None))
     return and_(_visibility_filter(scope, club_id, KbChunk), live_document)
+
+
+def document_filter(scope: Scope, club_id: str | None = None) -> ColumnElement[bool]:
+    """按调用者本人级别过滤未删除的文档；检索与历史引用校验使用，admin 无例外。"""
+    return and_(KbDocument.deleted_at.is_(None), _visibility_filter(scope, club_id, KbDocument))
 
 
 def document_list_filter(
     user: User, scope: Scope, club_id: str | None = None
 ) -> ColumnElement[bool]:
     """文档元数据列表的条件。仅此处允许 admin 看到全部社团；不得用于读取正文或片段。"""
-    if user.role == "admin":
-        visible = KbDocument.club_id == club_id if club_id else true()
-    else:
-        visible = _visibility_filter(scope, club_id, KbDocument)
+    if user.role != "admin":
+        return document_filter(scope, club_id)
+    visible = KbDocument.club_id == club_id if club_id else true()
     return and_(KbDocument.deleted_at.is_(None), visible)
 
 

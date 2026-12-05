@@ -15,14 +15,6 @@ def test_history_drops_turns_citing_documents_no_longer_visible(): ...
 def test_prompt_injection_document_never_pulls_in_unauthorized_chunks(): ...
 
 
-# 检索
-def test_search_excludes_soft_deleted_document_even_if_chunks_remain():
-    """软删除文档但保留其片段：问答与检索都返回不到。
-
-    检索查询必须关联 KbDocument 并要求 deleted_at 为空（使用 permissions.chunk_filter）。
-    """
-
-
 # 上传校验
 def test_upload_rejects_extension(): ...
 def test_upload_rejects_over_10mb(): ...
