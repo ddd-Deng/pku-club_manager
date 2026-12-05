@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from pydantic import Field, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 
@@ -14,6 +14,15 @@ class Settings(BaseSettings):
     token_secret: str = ""
     cors_origins: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
     finish_interval_seconds: int = Field(default=60, ge=1)
+    # 模型服务（OpenAI 兼容）；平台地址与模型名只来自配置。密钥留空即不启用 AI 问答。
+    llm_base_url: str = ""
+    llm_api_key: SecretStr = SecretStr("")
+    llm_model: str = ""
+    llm_reasoning_effort: str = ""
+    llm_max_tokens: int = Field(default=2048, ge=1)
+    llm_timeout_seconds: float = Field(default=60, gt=0)
+    # 全文检索相关度须大于该值
+    kb_min_score: float = Field(default=0, ge=0)
 
     @field_validator("database_url")
     @classmethod

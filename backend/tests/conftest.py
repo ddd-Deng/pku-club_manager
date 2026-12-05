@@ -1,4 +1,5 @@
 import os
+import socket
 
 import pytest
 from alembic import command
@@ -12,6 +13,35 @@ from app.db import session_factory
 from app.main import create_app
 from app.models import Base
 from app.seed import seed
+
+LOCAL_HOSTS = {"127.0.0.1", "::1", "localhost"}
+OUTBOUND_SETTINGS = (
+    "LLM_BASE_URL",
+    "LLM_API_KEY",
+    "LLM_MODEL",
+    "LLM_REASONING_EFFORT",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "all_proxy",
+)
+
+
+@pytest.fixture(autouse=True)
+def no_network(monkeypatch):
+    """测试只允许连接本机；清掉模型与代理环境变量，避免真实调用。"""
+    for name in OUTBOUND_SETTINGS:
+        monkeypatch.delenv(name, raising=False)
+    connect = socket.socket.connect
+
+    def guarded(self, address):
+        if self.family in (socket.AF_INET, socket.AF_INET6) and address[0] not in LOCAL_HOSTS:
+            raise RuntimeError("pytest 禁止联网")
+        return connect(self, address)
+
+    monkeypatch.setattr(socket.socket, "connect", guarded)
 
 
 def validate_test_database(url: str) -> str:
