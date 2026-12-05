@@ -1,6 +1,9 @@
 """文档校验、解析与切片。"""
 
 import subprocess
+import sys
+import threading
+import time
 
 import pytest
 
@@ -173,3 +176,68 @@ def test_utf8_is_preferred_over_gb18030():
     data = "中文".encode()
     assert data.decode("gb18030") != "中文"
     assert extract_text(".txt", data) == "中文"
+
+
+SLOW_WORKER = ["-c", "import sys, time; sys.stdin.buffer.read(); time.sleep(1.5)"]
+BUSY = "服务繁忙，请稍后重试"
+
+
+@pytest.fixture
+def launches(monkeypatch):
+    """记录解析子进程的启动参数。"""
+    recorded: list[tuple[list, dict, subprocess.Popen]] = []
+    original = subprocess.Popen
+
+    class Recording(original):
+        def __init__(self, command, *args, **kwargs):
+            super().__init__(command, *args, **kwargs)
+            recorded.append((command, kwargs, self))
+
+    monkeypatch.setattr(subprocess, "Popen", Recording)
+    return recorded
+
+
+def test_pdf_parser_is_an_independent_interpreter(launches):
+    extract_text(".pdf", text_pdf_bytes("hello"))
+    ((command, kwargs, _),) = launches
+    assert command[:3] == [sys.executable, "-m", "app.pdf_worker"]
+    # 不在 fork 出的子进程里执行任何 Python 代码，多线程服务中不会因继承的锁而死锁
+    assert kwargs.get("preexec_fn") is None and not kwargs.get("shell")
+
+
+def test_at_most_two_pdfs_are_parsed_at_once(monkeypatch, launches):
+    assert documents.PDF_MAX_CONCURRENT == 2
+    monkeypatch.setattr(documents, "PDF_WORKER", SLOW_WORKER)
+    outcomes: list[str] = []
+
+    def occupy():
+        # 假解析进程不输出结果，结束后按解析失败处理
+        outcomes.append(rejected(extract_text, ".pdf", blank_pdf_bytes()))
+
+    threads = [threading.Thread(target=occupy) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    deadline = time.monotonic() + 10
+    while len(launches) < 2 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    started = time.monotonic()
+    assert rejected(extract_text, ".pdf", blank_pdf_bytes()) == BUSY
+    assert time.monotonic() - started < 0.5  # 立即拒绝，不排队
+    assert len(launches) == 2
+    # 其他格式不受限制
+    assert extract_text(".txt", b"ok") == "ok"
+    for thread in threads:
+        thread.join(timeout=20)
+    assert len(outcomes) == 2 and all("解析失败" in message for message in outcomes)
+
+
+@pytest.mark.parametrize(
+    ("worker", "timeout"),
+    [(["-c", "raise SystemExit(9)"], 10), (SLOW_WORKER, 0.2), (["-c", "print('not json')"], 10)],
+    ids=["crash", "timeout", "bad-output"],
+)
+def test_failed_parses_release_their_slot(monkeypatch, worker, timeout):
+    monkeypatch.setattr(documents, "PDF_WORKER", worker)
+    for _ in range(documents.PDF_MAX_CONCURRENT + 2):
+        message = rejected(lambda: extract_text(".pdf", blank_pdf_bytes(), pdf_timeout=timeout))
+        assert "解析超时" in message if worker == SLOW_WORKER else "解析失败" in message

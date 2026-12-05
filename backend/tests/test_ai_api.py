@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
+from app import documents
 from app.common import utcnow
 from app.config import Settings
 from app.documents import MAX_BYTES, MAX_CHARS
@@ -148,6 +149,20 @@ def test_upload_applies_configured_pdf_page_limit(client, sessions, tokens):
     client.app.state.settings.kb_pdf_max_pages = 2
     body = expect(upload(client, tokens["owner"], blank_pages_pdf_bytes(3), "多页.pdf"), 200, 1003)
     assert "超过 2 页" in body["message"] and count(sessions, KbDocument) == 0
+
+
+def test_upload_reports_busy_when_all_parser_slots_are_taken(client, sessions, tokens):
+    taken = [documents.PDF_SLOTS.acquire(blocking=False) for _ in range(2)]
+    try:
+        assert all(taken)
+        body = expect(upload(client, tokens["owner"], blank_pdf_bytes(), "a.pdf"), 200, 1003)
+        assert body["message"] == "服务繁忙，请稍后重试"
+        assert count(sessions, KbDocument) == 0
+        data(upload(client, tokens["owner"]))  # txt 不占解析名额
+    finally:
+        for held in taken:
+            if held:
+                documents.PDF_SLOTS.release()
 
 
 def test_unknown_club_id_returns_1404(client, tokens):

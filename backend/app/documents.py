@@ -5,6 +5,7 @@ import json
 import logging
 import subprocess
 import sys
+import threading
 import unicodedata
 import zipfile
 from pathlib import Path, PurePosixPath
@@ -25,6 +26,9 @@ MAX_NAME = 255
 PDF_MAX_PAGES = 500
 PDF_TIMEOUT_SECONDS = 30.0
 PDF_WORKER = ["-m", "app.pdf_worker"]
+# 同时解析的 pdf 数量上限，按服务进程计（部署使用单个 worker）
+PDF_MAX_CONCURRENT = 2
+PDF_SLOTS = threading.BoundedSemaphore(PDF_MAX_CONCURRENT)
 PACKAGE_ROOT = Path(__file__).resolve().parent.parent
 CHUNK_SIZE = 500
 CHUNK_OVERLAP = 50
@@ -75,7 +79,20 @@ def check_docx_size(data: bytes) -> None:
 
 
 def pdf_parts(data: bytes, max_pages: int, timeout: float) -> list[str]:
-    """在子进程中解析；超时后子进程被终止。"""
+    """在独立的 Python 解释器子进程中解析；超时后子进程被终止。名额已满时立即拒绝，不排队。
+
+    用 subprocess（fork/exec，不设 preexec_fn）而非 multiprocessing，子进程里不会带着
+    父进程其他线程持有的锁继续执行 Python 代码。
+    """
+    if not PDF_SLOTS.acquire(blocking=False):
+        fail(1003, "服务繁忙，请稍后重试")
+    try:
+        return _run_pdf_worker(data, max_pages, timeout)
+    finally:
+        PDF_SLOTS.release()
+
+
+def _run_pdf_worker(data: bytes, max_pages: int, timeout: float) -> list[str]:
     command = [sys.executable, *PDF_WORKER, str(max_pages), str(MAX_CHARS)]
     try:
         result = subprocess.run(
@@ -93,7 +110,10 @@ def pdf_parts(data: bytes, max_pages: int, timeout: float) -> list[str]:
         fail(1003, f"pdf 页数超过 {max_pages} 页")
     if result.returncode != 0:
         fail(1003, PARSE_FAILED)
-    return json.loads(result.stdout)
+    try:
+        return json.loads(result.stdout)
+    except ValueError:
+        fail(1003, PARSE_FAILED)
 
 
 def _docx_parts(data: bytes):
