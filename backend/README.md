@@ -69,6 +69,16 @@ VITE_API_BASE_URL=http://127.0.0.1:8080
 
 模型配置见 `.env.example` 的 `LLM_*`，走 OpenAI 兼容接口；`LLM_API_KEY` 留空时问答返回“AI 功能暂未启用”，上传、检索、审计仍可用。`KB_*` 为检索与 pdf 解析限制。资料切片存入数据库，提问时相关片段会发送给所配置的模型平台。部署限制见 [部署限制](../docs/deployment-limits.md)。
 
+### 调整检索阈值
+
+`scripts/kb_scores.py` 打印一个问题命中的各片段所属文档标题和相关度分数，用于确定 `KB_MIN_SCORE`。只读、不写文件、不打印正文，只接受本机数据库（拒绝共享库隧道端口）。先让 `DATABASE_URL` 指向本机库，再运行：
+
+```bash
+.venv/bin/python scripts/kb_scores.py "例会什么时候举行" --account 2024001
+```
+
+分别试几个应当命中和不应命中的问题，阈值取在两组分数之间。分数随知识库内容变化，资料增减后应重新观察。输出含文档标题，不要提交到仓库。
+
 ## 检查与测试
 
 ```powershell
