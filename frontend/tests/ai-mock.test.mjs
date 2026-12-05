@@ -1,0 +1,98 @@
+import assert from 'node:assert/strict'
+import { webcrypto } from 'node:crypto'
+import { createRequire } from 'node:module'
+import { fileURLToPath } from 'node:url'
+import vm from 'node:vm'
+import test from 'node:test'
+
+// Use Vite's installed esbuild; no additional test dependency or browser state.
+const require = createRequire(import.meta.url)
+const { build } = require('esbuild')
+const directory = fileURLToPath(new URL('../', import.meta.url))
+const compiled = await build({
+  stdin: {
+    contents: `export { mockDb } from './src/mock/db';
+    export { findRoute } from './src/mock/registry';
+    import './src/mock/handlers/auth'; import './src/mock/handlers/ai';`,
+    resolveDir: directory,
+    loader: 'ts'
+  },
+  bundle: true,
+  write: false,
+  platform: 'node',
+  format: 'cjs',
+  alias: { '@': `${directory}src` }
+})
+
+function setup() {
+  const module = { exports: {} }
+  vm.runInNewContext(compiled.outputFiles[0].text, {
+    module,
+    exports: module.exports,
+    crypto: webcrypto,
+    FormData,
+    File,
+    localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} }
+  })
+  const { mockDb, findRoute } = module.exports
+  function call(method, url, token = '', data = {}, params = {}) {
+    const matched = findRoute(method, url)
+    assert.ok(matched, url)
+    return matched.handler({
+      method,
+      url,
+      params,
+      data,
+      pathParams: matched.pathParams,
+      headers: token ? { Authorization: `Bearer ${token}` } : {}
+    })
+  }
+  function login(account) {
+    return call('POST', '/api/auth/login', '', { account, password: '123456' }).token
+  }
+  function visibleLevels(token) {
+    const found = call('GET', '/api/ai/documents/search', token, {}, { keyword: '.' })
+    return [...new Set(found.map((item) => item.visibility))].sort()
+  }
+  return { mockDb, call, login, visibleLevels }
+}
+
+test('retrieval follows the four visibility levels and gives admin no extra access', () => {
+  const { login, visibleLevels, mockDb } = setup()
+  assert.deepEqual(visibleLevels(login('2024001')), ['public'])
+  assert.deepEqual(visibleLevels(login('admin')), ['public'])
+  assert.deepEqual(visibleLevels(login('2021002')), ['manager', 'member', 'officer', 'public'])
+  const membership = { id: 'm-t', clubId: 'c-1', userId: 'u-student', name: '林晓', joinedAt: '' }
+  mockDb.members.push({ ...membership, role: 'officer' })
+  assert.deepEqual(visibleLevels(login('2024001')), ['member', 'officer', 'public'])
+  mockDb.members.at(-1).role = 'member'
+  assert.deepEqual(visibleLevels(login('2024001')), ['member', 'public'])
+})
+
+test('admin lists all metadata and may upload; students may not', () => {
+  const { call, login, mockDb } = setup()
+  const admin = login('admin')
+  assert.equal(call('GET', '/api/kb/documents', admin).total, mockDb.kbDocuments.length)
+  const form = new FormData()
+  form.append('file', new File(['演示内容'], '演示.txt'))
+  form.append('visibility', 'manager')
+  form.append('clubId', 'c-1')
+  assert.equal(call('POST', '/api/kb/documents', admin, form).visibility, 'manager')
+  assert.throws(() => call('POST', '/api/kb/documents', login('2024001'), form), /无权限/)
+  assert.equal(mockDb.aiAuditLogs[0].status, 'denied')
+})
+
+test('conversations belong to their creator and audit logs are admin only', () => {
+  const { call, login, mockDb } = setup()
+  const student = login('2024001')
+  const admin = login('admin')
+  const question = '特征问题-7f3a'
+  const { conversationId } = call('POST', '/api/ai/chat', student, { question })
+  const url = `/api/ai/conversations/${conversationId}`
+  assert.equal(call('GET', url, student).messages.length, 2)
+  assert.throws(() => call('GET', url, admin), /对话不存在/)
+  assert.throws(() => call('DELETE', url, admin), /对话不存在/)
+  assert.throws(() => call('GET', '/api/admin/ai/audit-logs', student), /无权限/)
+  assert.ok(call('GET', '/api/admin/ai/audit-logs', admin).total >= 1)
+  assert.ok(!JSON.stringify(mockDb.aiAuditLogs).includes(question))
+})

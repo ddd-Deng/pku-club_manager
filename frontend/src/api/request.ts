@@ -14,6 +14,8 @@ export interface RequestOptions {
   data?: unknown
   /** 为 true 时业务失败不自动弹提示，由页面自行展示失败态 */
   silent?: boolean
+  /** 单次请求超时（毫秒），省略时使用默认值 */
+  timeout?: number
 }
 
 /** 业务 / 网络错误统一类型 */
@@ -77,7 +79,8 @@ async function requestReal<T>(options: RequestOptions): Promise<ApiResponse<T>> 
     method: options.method,
     url: options.url,
     params: options.params,
-    data: options.data
+    data: options.data,
+    timeout: options.timeout
   })
   return response.data
 }
@@ -105,12 +108,14 @@ function normalizeError(error: unknown): ApiError {
   }
   if (axios.isAxiosError(error)) {
     const status = error.response?.status
-    const serverMessage = (error.response?.data as ApiResponse | undefined)?.message
+    const body = error.response?.data as ApiResponse | undefined
+    const serverMessage = body?.message
     if (status === 401) {
       return new ApiError(401, serverMessage ?? '登录已失效，请重新登录')
     }
     if (serverMessage) {
-      return new ApiError(status ?? -1, serverMessage)
+      // 非 2xx 响应仍带统一信封时，保留业务错误码（如 HTTP 503 + 5000）
+      return new ApiError(body?.code ?? status ?? -1, serverMessage)
     }
     if (error.code === 'ECONNABORTED') {
       return new ApiError(-1, '请求超时，请稍后重试')

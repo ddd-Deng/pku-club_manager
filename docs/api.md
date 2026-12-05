@@ -3,7 +3,7 @@
 > 校园社团管理系统（基础 V1.0）· 前端 ↔ 后端 / AI 服务接口约定
 > 本文档是**唯一权威契约**：前端 `frontend/src/types`、`frontend/src/api`、`frontend/src/mock` 与后端实现都必须与此一致。
 > 覆盖 Xmind 页面结构图中的全部功能点。变更接口请同步修改本文档与前端类型定义。
-> 当前 `backend/` 已实现认证 2.1–2.3、2.5，用户 3.1–3.6，社团 4.1–4.12，活动 5.1–5.10，场地与物资预约 6.1–6.4，通知 8.1–8.4、连通性 10.1 和管理员 12.1–12.5，共 46 个接口。密码找回、知识库、AI、搜索后端仍未实现；前端 mock 覆盖范围与真实后端实现范围不同。
+> 当前 `backend/` 已实现认证 2.1–2.3、2.5，用户 3.1–3.6，社团 4.1–4.12，活动 5.1–5.10，场地与物资预约 6.1–6.4，通知 8.1–8.4、连通性 10.1 和管理员 12.1–12.5，共 46 个接口。密码找回、知识库与 AI（第 7 章，契约已定稿、后端开发中）、搜索后端仍未实现；前端 mock 覆盖范围与真实后端实现范围不同。
 
 ## 1. 通用约定
 
@@ -80,14 +80,14 @@
 | 1412 | 活动未发布，不可操作                      | 提示 message                           |
 | 1413 | 时段不存在                                | 提示 message                           |
 | 1414 | 时段已被占用                              | 提示 message                           |
-| 5000 | 服务端内部错误                            | 提示「服务异常，请稍后重试」           |
+| 5000 | 服务端内部错误（AI 接口另见第 7 章）      | 提示 message                           |
 
 ### 1.5 角色
 
 | 角色值    | 中文              | 权限范围                                                            |
 | --------- | ----------------- | ------------------------------------------------------------------- |
 | student   | 学生              | 浏览、报名活动、提交入社申请、个人中心                              |
-| clubAdmin | 社长 / 社团管理员 | 可报名活动及申请加入其他社团；管理**本社团**的资料、活动、招新、成员。场地预约和知识库后端待实现 |
+| clubAdmin | 社长 / 社团管理员 | 可报名活动及申请加入其他社团；管理**本社团**的资料、活动、招新、成员。知识库与 AI 见第 7 章 |
 | admin     | 系统管理员        | 全部社团管理权限 + 场地预约审批 + 全局数据                          |
 
 ### 1.6 公共枚举
@@ -101,7 +101,11 @@
   "applicationStatus": ["pending", "approved", "rejected"],
   "reservationStatus": ["pending", "approved", "rejected"],
   "notificationType": ["application", "activity", "venue"],
-  "memberRole": ["member", "officer", "owner"]
+  "memberRole": ["member", "officer", "owner"],
+  "kbVisibility": ["public", "member", "officer", "manager"],
+  "aiMessageRole": ["user", "assistant"],
+  "aiAuditAction": ["chat", "search", "kb_upload", "kb_delete", "conversation_delete"],
+  "aiAuditStatus": ["ok", "no_hit", "denied", "error"]
 }
 ```
 
@@ -870,16 +874,36 @@
 
 ## 7. 社团知识库与 AI 问答（Xmind 网页 4「知识库上传分区」+ 网页 7）
 
+> 实现状态：契约已定稿，后端开发中；真实后端完成前仅 mock 可用。
+
+### 7.0 可见级别与访问规则
+
+每个文档有归属社团 `clubId` 和可见级别 `visibility`，文本片段继承二者。级别逐级包含：能看高级别者也能看全部更低级别。
+
+| visibility | 级别 | 可检索者                                           |
+| ---------- | ---- | -------------------------------------------------- |
+| public     | 1    | 所有登录用户                                       |
+| member     | 2    | 本社团成员及以上                                   |
+| officer    | 3    | 本社团骨干（`officer`）及以上                      |
+| manager    | 4    | 本社团社长（`owner`）和管理该社团的 clubAdmin      |
+
+- 问答（7.4）与检索（7.5）按调用者本人的级别过滤，**admin 没有额外权限**，只能检索 public 以及自己作为成员或管理者的社团内容。
+- admin 的特殊权限仅限：上传／删除任意社团文档（7.1、7.3）、查看全部知识库文档元数据列表（7.2，不含正文）、查看审计日志（7.9）。
+- 请求中的 `clubId` 只用于缩小范围，不扩大权限。社团不存在返回 1404；社团存在则只在该社团内按调用者级别过滤，读取类接口不因此返回 403。
+- 对话及消息只有创建者可读取、续写和删除。其他任何人（含社团管理者和 admin）访问返回 HTTP 404／1404。
+- 文档和对话接口不返回文档正文或片段内容；服务端不保留上传的原始文件。
+
 ### 7.1 POST /api/kb/documents — 上传知识库文档
 
 - 所需角色：clubAdmin（本社团）/ admin
 - 请求方式：`multipart/form-data`
 - 请求参数
 
-  | 字段   | 类型   | 必填 | 说明                                        |
-  | ------ | ------ | ---- | ------------------------------------------- |
-  | file   | File   | 是   | 文档文件，支持 pdf / docx / md / txt，≤10MB |
-  | clubId | string | 否   | 仅 admin 需要传，指定归属社团               |
+  | 字段       | 类型   | 必填 | 说明                                                                     |
+  | ---------- | ------ | ---- | ------------------------------------------------------------------------ |
+  | file       | File   | 是   | 扩展名为 pdf / docx / md / txt，大小 ≤10MB（10485760 字节）              |
+  | visibility | string | 是   | `public` / `member` / `officer` / `manager`                              |
+  | clubId     | string | 否   | admin 必填；clubAdmin 省略时取本人管理的社团，传其他社团返回 403         |
 
 - 响应示例
 
@@ -888,44 +912,50 @@
     "code": 0,
     "message": "ok",
     "data": {
-      "id": "kb-1729900000000",
+      "id": "kb-1",
       "clubId": "c-1",
       "clubName": "摄影社",
       "title": "摄影社章程.pdf",
       "size": 245760,
+      "visibility": "public",
       "uploadedBy": "陈光影",
       "uploadedAt": "2026-10-13T02:00:00.000Z"
     }
   }
   ```
 
-- 错误码：1003 文件格式或大小不合规
-- 说明：后端上传成功后需触发文档解析与向量化，供 7.4 的 RAG 检索使用（AI 侧实现，不在前端范围）
+- `title` 为净化后的文件名（去除路径与控制字符），最长 255。
+- 错误码：1003 缺少字段、`visibility` 非法、扩展名不支持、超过 10MB、空文件、解析失败、提取不到文字（如扫描版 pdf）、提取文字超过 100 万字符；HTTP 403／403 无管理权限；1404 社团不存在
 
 ### 7.2 GET /api/kb/documents — 知识库文档列表（分页）
 
 - 所需角色：登录
 - 请求参数（query）：`clubId`(string, 否)、`page`、`pageSize`
+- 返回调用者按 7.0 可见的未删除文档；admin 返回全部社团的文档元数据。按上传时间倒序。
 - 响应示例：分页结构，`list` 元素同 7.1 的 `data`
+- 错误码：1404 社团不存在
 
 ### 7.3 DELETE /api/kb/documents/{id} — 删除知识库文档
 
 - 所需角色：clubAdmin（本社团）/ admin
 - 请求参数：无
+- 文档软删除，其文本片段立即删除，之后不再出现在列表和检索中。
 - 响应示例：`{ "code": 0, "message": "ok", "data": null }`
-- 错误码：1404 文档不存在
+- 错误码：1404 文档不存在或已删除；HTTP 403／403 无管理权限
 
 ### 7.4 POST /api/ai/chat — RAG 问答（网页 7「RAG 问答对话窗口」）
 
 - 所需角色：登录
 - 请求参数
 
-  | 字段     | 类型   | 必填 | 说明                                                                            |
-  | -------- | ------ | ---- | ------------------------------------------------------------------------------- |
-  | question | string | 是   | 用户问题，≤500 字                                                               |
-  | clubId   | string | 否   | 限定检索某个社团的知识库                                                        |
-  | history  | array  | 否   | 多轮上下文，元素 `{ role: 'user' \| 'assistant', content: string }`，最多 10 条 |
+  | 字段           | 类型   | 必填 | 说明                                                  |
+  | -------------- | ------ | ---- | ----------------------------------------------------- |
+  | question       | string | 是   | 去除首尾空白后非空，≤500 字                           |
+  | clubId         | string | 否   | 限定检索某个社团的知识库                              |
+  | conversationId | string | 否   | 续聊已有对话；省略则新建对话                          |
 
+- 请求不接受 `history`。历史由后端读取该对话最近 10 条消息；引用过当前无权访问或已删除文档的问答轮次不会再发给模型。
+- 续聊时以对话创建时的 `clubId` 为准：省略 `clubId` 即沿用；传入值与之不一致返回 1003（创建时未限定社团的对话，续聊不得再传 `clubId`）。
 - 响应示例
 
   ```json
@@ -933,21 +963,110 @@
     "code": 0,
     "message": "ok",
     "data": {
-      "answer": "根据《摄影社章程》第 3 条，社团例会每周三 19:00 在大学生活动中心 305 举行……",
+      "conversationId": "conv-1",
+      "answer": "根据《摄影社章程.pdf》，社团例会每周三 19:00 举行。",
       "references": [{ "docId": "kb-1", "title": "摄影社章程.pdf" }]
     }
   }
   ```
 
-- 错误码：1003 问题为空；5000 AI 服务异常
-- 说明：AI 模型与向量检索由后端 / AI 同学实现，前端只负责提问、渲染答案与引用来源
+- `references` 为实际送入模型的片段所属文档（去重），只含调用者有权访问的文档。
+- 未检索到任何片段时不调用模型，`answer` 固定为 `资料中没有相关信息`，`references` 为 `[]`。回答为该固定语句时 `references` 同样为空。
+- 错误码：
+
+  | HTTP | code | message          | 场景                                                       |
+  | ---- | ---- | ---------------- | ---------------------------------------------------------- |
+  | 200  | 1003 | 参数提示         | 问题为空或超长、`clubId` 与对话不一致                      |
+  | 200  | 1404 | 社团不存在       | `clubId` 不存在                                            |
+  | 404  | 1404 | 对话不存在       | `conversationId` 不存在或不属于本人                        |
+  | 503  | 5000 | AI 功能暂未启用  | 服务端未配置模型密钥                                       |
+  | 503  | 5000 | AI 服务暂时不可用 | 模型超时、网络错误、返回非 200 或返回内容为空             |
+
+- 返回 5000 时不保存本次问题，也不新建对话。
+- 模型调用可能较慢，前端对本接口使用 70 秒超时。
 
 ### 7.5 GET /api/ai/documents/search — 社团文档检索（网页 7「社团文档检索框」，不分页）
 
 - 所需角色：登录
-- 请求参数（query）：`keyword`(string, 必填)、`clubId`(string, 否)
+- 请求参数（query）：`keyword`(string, 必填, ≤200)、`clubId`(string, 否)
+- 按 7.0 过滤（admin 无额外权限），匹配文档内容或标题
 - 响应示例：同 7.1 的 `data` 数组（按相关度排序，最多 20 条）
-- 错误码：1003 keyword 为空
+- 错误码：1003 keyword 为空或超长；1404 社团不存在
+
+### 7.6 GET /api/ai/conversations — 我的对话列表（分页）
+
+- 所需角色：登录（只返回本人对话）
+- 请求参数（query）：`page`、`pageSize`
+- 按最近更新时间倒序；`list` 元素：
+
+  ```json
+  {
+    "id": "conv-1",
+    "title": "例会什么时候举行？",
+    "clubId": null,
+    "createdAt": "2026-12-05T02:00:00.000Z",
+    "updatedAt": "2026-12-05T02:01:00.000Z"
+  }
+  ```
+
+- `title` 取首个问题的前 30 个字符。
+
+### 7.7 GET /api/ai/conversations/{id} — 对话详情
+
+- 所需角色：登录（仅创建者）
+- `data` 为 7.6 的元素加 `messages` 数组（按发送顺序）：
+
+  ```json
+  {
+    "id": "msg-2",
+    "role": "assistant",
+    "content": "社团例会每周三 19:00 举行。",
+    "references": [{ "docId": "kb-1", "title": "摄影社章程.pdf" }],
+    "createdAt": "2026-12-05T02:01:00.000Z"
+  }
+  ```
+
+- 本人可继续查看历史回答原文，即使之后失去了某份引用文档的权限。
+- 错误码：HTTP 404／1404 对话不存在或不属于本人
+
+### 7.8 DELETE /api/ai/conversations/{id} — 删除对话
+
+- 所需角色：登录（仅创建者）
+- 对话与消息一并删除
+- 响应示例：`{ "code": 0, "message": "ok", "data": null }`
+- 错误码：HTTP 404／1404 对话不存在或不属于本人
+
+### 7.9 GET /api/admin/ai/audit-logs — AI 调用审计日志（分页）
+
+- 所需角色：admin（其他角色 HTTP 403／403）
+- 请求参数（query）：`userId`、`clubId`、`action`、`status`、`from`、`to`（ISO 8601 含时区，闭区间）、`page`、`pageSize`，均为可选
+- 按记录时间倒序；`list` 元素：
+
+  ```json
+  {
+    "id": "log-1",
+    "userId": "u-student",
+    "clubId": "c-1",
+    "conversationId": "conv-1",
+    "action": "chat",
+    "status": "ok",
+    "errorCode": null,
+    "hitCount": 2,
+    "refDocIds": ["kb-1"],
+    "questionLength": 12,
+    "model": "example-model",
+    "latencyMs": 830,
+    "promptTokens": 420,
+    "completionTokens": 96,
+    "createdAt": "2026-12-05T02:01:00.000Z"
+  }
+  ```
+
+- `clubId`、`conversationId`、`errorCode`、`model`、`promptTokens`、`completionTokens` 可为 `null`；与提问无关的操作 `questionLength` 为 `0`。
+- 只记录元数据，不包含问题、回答、模型思考内容、片段或文档正文、密钥、请求头。
+- 记录只追加，不提供修改或删除接口。
+- 错误码：1003 筛选参数非法
+- 【待确认】社团管理者能否查看本社团审计（当前不能）；审计记录保留期（当前不自动清理）。
 
 ---
 
@@ -1126,8 +1245,9 @@
 | 社团            | `frontend/src/api/club.ts`         | `frontend/src/mock/handlers/club.ts`     | 4.1–4.11 |
 | 活动            | `frontend/src/api/activity.ts`     | `frontend/src/mock/handlers/activity.ts` | 5.1–5.10 |
 | 场地物资        | `frontend/src/api/venue.ts`        | `frontend/src/mock/handlers/misc.ts`     | 6.1–6.4  |
-| 知识库          | `frontend/src/api/kb.ts`           | `frontend/src/mock/handlers/misc.ts`     | 7.1–7.3  |
-| AI 问答         | `frontend/src/api/ai.ts`           | `frontend/src/mock/handlers/misc.ts`     | 7.4–7.5  |
+| 知识库          | `frontend/src/api/kb.ts`           | `frontend/src/mock/handlers/ai.ts`       | 7.1–7.3  |
+| AI 问答         | `frontend/src/api/ai.ts`           | `frontend/src/mock/handlers/ai.ts`       | 7.4–7.8  |
+| AI 审计         | `frontend/src/api/audit.ts`        | `frontend/src/mock/handlers/ai.ts`       | 7.9      |
 | 消息通知        | `frontend/src/api/notification.ts` | `frontend/src/mock/handlers/misc.ts`     | 8.1–8.4  |
 | 搜索            | `frontend/src/api/search.ts`       | `frontend/src/mock/handlers/misc.ts`     | 9.1–9.4  |
 | 连通性测试      | `frontend/src/api/test.ts`         | `frontend/src/mock/handlers/misc.ts`     | 10.1     |
@@ -1138,7 +1258,7 @@
 - **mock**：按 `frontend/src/mock/handlers/` 注册的路由运行，供前端独立演示；演示数据以本地内存为主，不能作为数据库和真实权限的验收依据。
 - **真实后端**：`backend/` 实现 2.1–2.3、2.5，3.1–3.6，4.1–4.12，5.1–5.10，6.1–6.4，8.1–8.4，10.1，12.1–12.5。2.4、7、9 章尚未实现，真实模式请求这些接口会返回 404 统一错误结构。
 - **页面**：首页、登录注册、社团广场、社团详情、申请入社、活动详情、个人中心、社团管理后台五个分区（资料 / 活动 / 招新审核 / 成员 / 场地物资预约）与连通性测试已有界面。另有系统管理员账号管理、社长任命与本人改密页面；消息通知与 AI 问答页仍为占位；搜索页真实后端暂不可用。
-- 上传类接口（7.1）真实模式为 `multipart/form-data`，mock 模式接受 `{ title, size }` 字段模拟。
+- 上传类接口（7.1）两种模式都提交 `multipart/form-data`；mock 只读取文件名与大小，不解析内容，问答回答为固定演示文本。
 
 ### 11.3 后端联调清单
 

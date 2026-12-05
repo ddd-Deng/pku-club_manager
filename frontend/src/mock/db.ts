@@ -1,5 +1,5 @@
 import type { Activity, ActivityRegistration } from '@/types/activity'
-import type { KbDocument } from '@/types/ai'
+import type { AiAuditLog, AiConversation, AiMessage, KbDocument } from '@/types/ai'
 import type { Club, ClubApplication, ClubMember, ClubNotice, RecruitmentPost } from '@/types/club'
 import type { NotificationItem } from '@/types/notification'
 import type { SearchHistoryItem } from '@/types/search'
@@ -14,6 +14,12 @@ export interface MockUser extends UserInfo {
   password: string
   isActive?: boolean
   createdAt?: string
+}
+
+/** mock 对话 = 对话摘要 + 归属人 + 消息 */
+export interface MockConversation extends AiConversation {
+  userId: string
+  messages: AiMessage[]
 }
 
 /** 生成相对当前时间偏移 n 天的 ISO 时间 */
@@ -456,6 +462,7 @@ export const mockDb = {
       clubName: '摄影社',
       title: '摄影社章程.pdf',
       size: 245760,
+      visibility: 'public',
       uploadedBy: '陈光影',
       uploadedAt: iso(-30)
     },
@@ -465,10 +472,35 @@ export const mockDb = {
       clubName: '摄影社',
       title: '器材借用管理办法.docx',
       size: 88120,
+      visibility: 'member',
       uploadedBy: '陈光影',
       uploadedAt: iso(-12)
+    },
+    {
+      id: 'kb-3',
+      clubId: 'c-1',
+      clubName: '摄影社',
+      title: '骨干值班安排.md',
+      size: 4096,
+      visibility: 'officer',
+      uploadedBy: '陈光影',
+      uploadedAt: iso(-8)
+    },
+    {
+      id: 'kb-4',
+      clubId: 'c-1',
+      clubName: '摄影社',
+      title: '社长交接清单.txt',
+      size: 2048,
+      visibility: 'manager',
+      uploadedBy: '陈光影',
+      uploadedAt: iso(-3)
     }
   ] as KbDocument[],
+
+  aiConversations: [] as MockConversation[],
+
+  aiAuditLogs: [] as AiAuditLog[],
 
   recruitments: [
     {

@@ -1,15 +1,25 @@
-import type { KbDocument, KbDocumentQuery } from '@/types/ai'
+import type { KbDocument, KbDocumentQuery, KbUploadPayload } from '@/types/ai'
 import type { PageResult } from '@/types/common'
 
 import { request } from './request'
 
-/** 上传知识库文档（社长 / 管理员；真实模式为 multipart/form-data） */
-export function uploadDocument(payload: {
-  title: string
-  size: number
-  clubId?: string
-}): Promise<KbDocument> {
-  return request<KbDocument>({ method: 'POST', url: '/api/kb/documents', data: payload })
+/** 上传与解析大文件耗时较长 */
+const UPLOAD_TIMEOUT_MS = 60000
+
+/** 上传知识库文档（社长 / 管理员） */
+export function uploadDocument(payload: KbUploadPayload): Promise<KbDocument> {
+  const form = new FormData()
+  form.append('file', payload.file)
+  form.append('visibility', payload.visibility)
+  if (payload.clubId) {
+    form.append('clubId', payload.clubId)
+  }
+  return request<KbDocument>({
+    method: 'POST',
+    url: '/api/kb/documents',
+    data: form,
+    timeout: UPLOAD_TIMEOUT_MS
+  })
 }
 
 /** 知识库文档列表 */

@@ -11,6 +11,7 @@
     "type-check": "vue-tsc --noEmit",
     "lint": "eslint .",
     "test:admin-mock": "node --test tests/admin-mock.test.mjs",
+    "test:ai-mock": "node --test tests/ai-mock.test.mjs",
     "lint:fix": "eslint . --fix",
     "format": "prettier --config .prettierrc.json --ignore-path .prettierignore --write \"src/**/*.{ts,vue,css}\" \"../docs/**/*.md\" \"*.{js,json,md}\""
   },

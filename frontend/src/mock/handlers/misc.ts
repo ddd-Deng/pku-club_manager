@@ -1,18 +1,9 @@
-import type { AiChatResult, KbDocument } from '@/types/ai'
 import type { HelloResult } from '@/types/common'
 import type { SearchHit } from '@/types/search'
 import type { VenueReservation } from '@/types/venue'
 
 import { mockDb } from '../db'
-import {
-  MockError,
-  mockRoute,
-  paginate,
-  readString,
-  requireAuth,
-  requireClubOwner,
-  requireRole
-} from '../registry'
+import { MockError, mockRoute, paginate, readString, requireAuth, requireRole } from '../registry'
 import { SEARCH_HISTORY_STORAGE_KEY } from '@/utils/constants'
 
 /** 将搜索历史同步写入 localStorage */
@@ -143,66 +134,6 @@ mockRoute('PUT', '/api/venue-reservations/:id', (ctx) => {
   }
   reservation.status = action === 'approve' ? 'approved' : 'rejected'
   return reservation
-})
-
-/* ---------------- 知识库与 AI 问答 ---------------- */
-
-mockRoute('POST', '/api/kb/documents', (ctx) => {
-  const user = requireRole(ctx, ['clubAdmin', 'admin'])
-  const title = readString(ctx.data, 'title')
-  if (!title) {
-    throw new MockError(1003, '文档名称不能为空')
-  }
-  const document: KbDocument = {
-    id: `kb-${Date.now()}`,
-    clubId: user.clubId ?? '-',
-    clubName: user.clubName ?? '-',
-    title,
-    size: Number(ctx.data.size) || 0,
-    uploadedBy: user.name,
-    uploadedAt: new Date().toISOString()
-  }
-  mockDb.kbDocuments.push(document)
-  return document
-})
-
-mockRoute('GET', '/api/kb/documents', (ctx) => {
-  requireAuth(ctx)
-  const clubId = readString(ctx.params, 'clubId')
-  const list = mockDb.kbDocuments.filter((item) => !clubId || item.clubId === clubId)
-  return paginate(list, ctx.params.page, ctx.params.pageSize)
-})
-
-mockRoute('DELETE', '/api/kb/documents/:id', (ctx) => {
-  const index = mockDb.kbDocuments.findIndex((item) => item.id === ctx.pathParams.id)
-  if (index === -1) {
-    throw new MockError(1404, '文档不存在')
-  }
-  requireClubOwner(ctx, mockDb.kbDocuments[index].clubId)
-  mockDb.kbDocuments.splice(index, 1)
-  return null
-})
-
-mockRoute('POST', '/api/ai/chat', (ctx): AiChatResult => {
-  requireAuth(ctx)
-  const question = readString(ctx.data, 'question')
-  if (!question) {
-    throw new MockError(1003, '问题不能为空')
-  }
-  const references = mockDb.kbDocuments.slice(0, 2).map((item) => ({
-    docId: item.id,
-    title: item.title
-  }))
-  return {
-    answer: `【mock 回答】根据社团知识库检索结果，与"${question}"相关的信息如下：社团章程规定例会每周举行一次，器材借用需提前一天在管理后台提交预约。（正式环境由后端 RAG 服务返回真实答案）`,
-    references
-  }
-})
-
-mockRoute('GET', '/api/ai/documents/search', (ctx) => {
-  requireAuth(ctx)
-  const keyword = readString(ctx.params, 'keyword').toLowerCase()
-  return mockDb.kbDocuments.filter((item) => !keyword || item.title.toLowerCase().includes(keyword))
 })
 
 /* ---------------- 搜索与历史 ---------------- */
