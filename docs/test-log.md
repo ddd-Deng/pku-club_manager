@@ -313,3 +313,12 @@ docker rm -f -v campus-club-ai-test
 - 结果：`pytest` 404 通过、1 失败（`test_site_guide.py::test_guide_does_not_describe_features_that_do_not_exist`，由已提交的 `d8c64a9` 删去“占位页面”所致，不是本次改动）；`ruff check .`、`ruff format --check` 通过，`build/lib` 副本上同样通过。
 - 过程中的发现：把泛词当分隔符后，“例会通知”拆成两字核心词“例会”，旧测试里“例会什么时候举行不命中”的预期因此变成命中，已按审核意见更新；其余既有测试全部不变。
 - 未验证：真实模型下的回答；冒烟文档 F29–F37；前端未改动，未运行前端检查。
+
+## 2026-12-06 · 流式输出（AI 执行）
+
+- 环境：临时 mysql:8.4.11 容器（端口 3308，库 `campus_club_test`，密码随机且只经环境变量传递，测试后删除）；不动用户的冒烟容器与共享库；未读取 `.env`；假模型，pytest 禁止联网；没有调用真实模型。
+- 新增测试：`test_ai_llm_stream.py`（24，真实 `LLMClient` + `httpx.MockTransport`：请求字段与不发 `stream_options`、用量、`reasoning_content` 不产出也不入日志、错误状态、坏 JSON、传输错误、字节块在行中或多字节字符中间被切开、注释与 CRLF、`[DONE]` 可缺省、流提前结束、总时长上限、取消时关闭上游、无密钥不发请求）、`test_stream_text.py`（30，纯函数：所有切分方式下引用行都不出现在增量里、引用行之后的内容不再发出）、`test_ai_stream.py`（38：事件顺序与字段、状态事件只含阶段和数量、保存一次与审计一条、各种切分下引用行不泄漏、模型答“没有相关内容”仍流式且无引用、`finish_reason` 与 `truncated`、无来源／401／1404／1003／未启用都返回 JSON、流中途出错与只有引用行与对话被删除、不占数据库连接、与 `/chat` 对每种角色送入的提示词和引用一致、两个接口历史截断一致、共用同一个准备函数、真实 `LLMClient` 下思考内容不进入响应与数据库、缺少 usage 记空值、心跳、客户端断开）。前端 `ai-stream.test.mjs`（20：SSE 解析、字节与字符被切开、只有心跳不提前超时、静默超时、HTTP 503／200 的 JSON、401、HTML 错误页、请求头与请求体、事件回调、增量与最终回答、停止、错误、账号切换）。
+- 结果：后端全量 `pytest` **497 通过**（1 条 httpx 弃用警告）；`ruff check`、`ruff format --check` 通过，`build/lib` 副本上同样通过。前端 `lint`、`type-check` 退出码 0；`node --test` 四个文件共 **35 通过**。
+- 变异检查：弄坏引用行缓冲、断开时的审计、空闲计时的重置，相应测试失败；去掉 `EventStreamResponse` 重写，断开测试仍通过（见 `docs/ai-dev-log.md`）。
+- 过程中的发现：①接口总数断言 55→56；②前端 mock 数据库是模块级单例，测试须在每个用例前清空对话；③无头 Chrome 脚本的前两版有脚本缺陷（选择器与未关闭浏览器），非页面问题。
+- 页面：无头 Chrome 对 mock 模式页面的脚本检查 4 项通过（不能代替人工点检）；真实模型下的流式、代理缓冲、`usage` 均未验证，见 `docs/ai-smoke-test.md` 6.6。

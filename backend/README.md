@@ -1,6 +1,6 @@
 # 校园社团管理核心后端
 
-Python 3.11+、FastAPI、MySQL 8。实现 `docs/api.md` 标记的 55 个接口；`/docs` 提供可交互接口说明。`backend/` 与前端在同一 Git 仓库中。
+Python 3.11+、FastAPI、MySQL 8。实现 `docs/api.md` 标记的 56 个接口；`/docs` 提供可交互接口说明。`backend/` 与前端在同一 Git 仓库中。
 
 第 7 组多人联调采用共享开发数据库时，见 [共享数据库说明](./SHARED_DATABASE.md)。它与每位组员本机的独立测试库分开。
 
@@ -76,7 +76,7 @@ VITE_API_BASE_URL=http://127.0.0.1:8080
 
 `LLM_API_KEY` 只写在本机 `backend/.env`，不要提交或发到群里。
 
-模型配置见 `.env.example` 的 `LLM_*`，走 OpenAI 兼容接口；`LLM_API_KEY` 留空时问答返回“AI 功能暂未启用”，上传、检索、审计仍可用。`KB_*` 为检索与 pdf 解析限制。资料切片存入数据库，提问时相关片段会发送给所配置的模型平台。部署限制见 [部署限制](../docs/deployment-limits.md)。
+模型配置见 `.env.example` 的 `LLM_*`，走 OpenAI 兼容接口；`LLM_API_KEY` 留空时问答返回“AI 功能暂未启用”，上传、检索、审计仍可用。流式问答（`POST /api/ai/chat/stream`）另受 `LLM_STREAM_MAX_SECONDS`（总时长上限，默认 120 秒）限制，单次读取超时仍用 `LLM_TIMEOUT_SECONDS`。`KB_*` 为检索与 pdf 解析限制。资料切片存入数据库，提问时相关片段会发送给所配置的模型平台。部署限制见 [部署限制](../docs/deployment-limits.md)。
 
 ### 检索：标题命中与追问拼接
 
