@@ -326,3 +326,88 @@
   - 用户在服务器执行 `counts`：新增 `ai_audit_logs`、`ai_conversations`、`ai_messages`、`kb_chunks`、`kb_documents` 五张表，记录均为 0；原有表记录数与 2026-11-18 升级记录一致（users 7、student_identities 10、clubs 8、activities 12、members 4、applications 5、registrations 1、notifications 15、venues 2），`venue_reservations` 由 0 变为 1（升级后使用产生，来源未核实）；`alembic_version` 有 1 行。`counts` 只统计行数，`alembic current` 是否为 `0004` 未直接核对，由迁移在发布前执行且发布已切换推断。
   - 线上页面检查（登录、AI 页显示“AI 功能暂未启用”、知识库上传）尚未记录结果，待用户检查。
 - **待人工审核：权限相关代码**。范围：`backend/app/permissions.py`（`allowed_scope`、`chunk_filter`、`document_filter`、`document_list_filter`、`require_club`）、`backend/app/routes/ai.py`（检索与历史截断）、`backend/app/routes/kb.py`（上传、删除、列表）、`backend/app/serializers.py`（`public_references`）、`backend/tests/test_ai_permissions.py`。结论：审核通过
+
+## 平台数据 · 2026-12-06 · 让问答回答“网站本身”的问题
+
+- **任务（原话摘要）**：让 AI 问答能回答社团有哪些、近期活动、公告、网站怎么用，不再只依赖知识库文档；从最新 `main` 开分支 `feat/ai-platform-data`。阶段 0 方案经人工审核后，决定 D1=A（只取匿名可见的活动，草稿和已下架对任何人都不可见，包括社长和 admin）；D2 抽共享过滤函数并改 3 个活动路由，放在第一个提交且零行为变化；D3 同意六种来源类型；D4 招新纳入；D5 不放场地；D6 不做迁移，`hit_count` 含义变化写入 `docs/api.md` 和审计页列名；D7 放社团成员人数；D8 以 `end_time` 为准，提示词中的时间转北京时间，测试冻结时间。另有六点修改：网站说明只用各节自己的关键词触发；做成 `site_guide.py`；社团触发词补分类名和标签；历史校验中社团不存在视为失效；知识库标题换行修复单独提交；grep `v-html` 只汇报。不 push／merge／rebase，本地 `main` 上未推送的 `f236018` 保持原样。
+- **改动与 commit**（分支基于本地 `main`，含 `f236018`）：
+
+  | commit | 内容 |
+  |---|---|
+  | `c84c438` | 抽取活动可见性共享过滤函数（`platform_data.py`），改 `routes/activities.py` 的列表、近期、详情三处；新增 9 条既有行为测试（社长看本社团草稿、admin 看全部草稿、学生 403、匿名 401、已删除 1404 等），**先在旧代码上跑通再重构**；原有测试一条未改 |
+  | `a2700c8` | 资料标题与正文中的换行不能伪造来源头部（`prompts.single_line`／`block`），含知识库文档；新测试在旧代码上失败，修复后通过 |
+  | `aedceed` | 平台数据来源（社团、活动、公告、招新）、提示词、问答流程、历史校验、审计计数；`test_ai_api.py`、`test_ai_audit_api.py` 各加一个自动夹具关闭平台数据（这两个文件验证知识库路径，其默认问题含“社团”） |
+  | `94b1146` | `references` 增加来源类型；`docs/api.md` 7.0／7.4／7.7／7.9；前端类型、标签前缀、跳转、mock、审计页列名“送入来源数” |
+  | `d950d67` | `site_guide.py` 与触发规则、`test_site_guide.py`、mock 与契约补充；**并入一处 `aedceed` 的遗漏修复**：只命中平台来源时审计状态误记为 `no_hit`（`routes/ai.py` 结尾仍按“有知识库片段”判断），已改为有任一来源即 `ok` |
+  | 本记录的提交 | `CLAUDE.md`、README、`ai-workflow-frontend.md`、本日志与 `test-log.md` |
+
+- **关键决策与实现要点**：
+  - `collect()` 不接收用户，结构上保证任何角色结果相同；有测试断言其签名没有 `user`。
+  - 活动的“近期”指 `end_time` 尚未到的已发布活动，“往期”指已结束的；状态字段滞后的活动（已过结束时间但仍为 `published`）按已结束处理，有冻结时间的测试覆盖。
+  - 触发规则：社团名／标签（≥2 字）／四个分类名／“社团”；活动词或活动标题（只因标题命中时只带该活动）；“公告、通知”；“招新、招募、纳新”；网站说明各节自己的关键词。点名社团或带 `clubId` 时，活动、公告、招新只取这些社团的。
+  - 限额：社团 5、活动 5、公告 5、招新 3、说明 2 节；简介 200／300 字、活动简介 200 字、公告与招新 300 字、说明每节 ≤800 字；平台来源合计 4000 字，网站说明排在最前，超出时丢弃排在后面的。
+  - 对话历史：曾送入模型的活动已下架或删除、社团不存在、公告或招新已不存在、说明小节已不存在，该轮及之后全部轮次不再送入模型（与文档规则一致）。
+  - 审计：不加迁移；`hit_count` 为送入模型的来源总数，`ref_doc_ids` 仍只含文档 id，平台来源的 id 与标题不入审计。
+  - 引用外形：文档保留 `docId` 并加 `type`、`id`；平台来源为 `type`、`id`、`title`、可选 `clubId`；旧记录无 `type` 视为文档。前端标签形如“活动｜标题”，社团／活动跳转各自详情页，公告与招新跳转所属社团，文档与网站说明不跳转。
+- **验证（均为本次实际运行，工作区无未提交改动时）**：
+
+  | 命令 | 结果 |
+  |---|---|
+  | `ruff check .`（backend） | 通过；另在 `build/lib` 副本上复现 CI 路径，通过 |
+  | `pytest`（临时 mysql:8.4.11，端口 3308） | 330 项通过，1 条 httpx 弃用警告 |
+  | `npm run lint`／`type-check`／`build` | 退出码 0／0，构建通过 |
+  | `test:admin-mock`／`test:ai-mock`／`test:ai-ui` | 4／4／7 项全部通过 |
+  | 无头 Chrome（mock 模式，Vite 端口 5199，已关闭） | 提问后标签显示“文档｜”“社团｜”“活动｜”前缀；点击活动标签进 `/activities/…`、社团标签进 `/clubs/…`，文档标签不跳转；可跳转标签光标为 pointer；控制台无错误或警告 |
+
+  未做：真实模型下的回答质量（关键词规则对表述的覆盖、模型是否遵守引用格式）、真实共享库上的页面检查、手工点检清单中与本次相关的新项。
+- **`v-html` 检查**：在 `frontend/`（排除 `node_modules` 与 `dist`）对 `.vue`、`.ts`、`.html`、`.mjs`、`.js` 搜索，**没有任何匹配**；`src` 中也没有 `innerHTML`。未修改任何文件。
+- **偏离与注意**：
+  - “消息”页面（`/notifications`）目前是占位页（`PagePlaceholder`），顶部只有铃铛的未读数；说明里如实写成“占位页面”，没有写通知列表或“标记已读”。按用户指示，消息页面先不做。
+  - 中间提交 `aedceed` 的 `public_references` 暂时只返回文档，平台来源的对外格式在 `94b1146` 才加入；按 `CLAUDE.md`“契约与前端同一次提交”的规则，契约文档与前端放在 `94b1146`。
+  - 触发规则按已批准的方案：含“社团”二字的问题（如“怎么加入社团”）会同时带入至多 5 个社团的信息，这是规则本身的结果。
+  - 说明小节的关键词里“AI”区分大小写，小写 `ai` 不触发（避免 email 之类误触发）。
+- **网站使用说明中的数字与规则及其代码出处**（供核对；行号为本次提交时）：
+
+  | 说明中的内容 | 代码出处 |
+  |---|---|
+  | 注册需学号、姓名、邮箱，且与学籍一致，否则不能注册 | `routes/auth.py:42-49`（`fail(1002, "学籍信息不匹配")`） |
+  | 学号或邮箱已注册过不能重复注册 | `routes/auth.py:55` |
+  | 密码至少 6 位（注册、个人中心改密码） | `schemas.py:14`（`Password` min_length=6）；`ProfileView.vue:361` |
+  | 登录账号可填学号或邮箱 | `routes/auth.py:26` |
+  | 登录页有“记住登录状态” | `LoginView.vue:135`；`schemas.py:52` |
+  | 被管理员禁用后无法登录 | `routes/auth.py:34`（1006）；界面用词“禁用”见 `AccountsView.vue:86` |
+  | 首页有社团推荐、近期活动 | `HomeView.vue:69,76` |
+  | 社团广场四个分类 | `routes/clubs.py:26`（`CATEGORIES`）；`ClubPlazaView.vue:63` |
+  | 按名称或关键词搜索、分页 | `ClubPlazaView.vue:69,83`；`routes/clubs.py:82`（`list_clubs` 的 keyword） |
+  | 社团详情有简介、社团公告、近期活动 | `ClubDetailView.vue:137,144,156`；`routes/clubs.py:64`（近期活动取 3 个已发布） |
+  | 不登录可浏览 | `router/index.ts` 中首页、`clubs`、`clubs/:id`、`activities/:id` 无 `requiresAuth`；后端 `OptionalUser` |
+  | 按钮“申请加入”“申请审核中”“重新申请” | `ClubDetailView.vue:52-57` |
+  | 申请理由不超过 200 字 | `schemas.py:118` |
+  | 由该社团社长审核 | `routes/clubs.py:201-203`（`review` 经 `managed_club`） |
+  | 已是成员、已有待审核申请不能重复；社长不能申请自己管理的社团 | `routes/clubs.py:151,159,149` |
+  | 系统管理员不能申请入社、不能报名 | `security.py:91`（`student_user`） |
+  | 个人中心“我的入社申请”“我的活动报名”“活动足迹”；编辑资料可改姓名、邮箱、头像；修改密码需原密码、新密码、确认 | `ProfileView.vue:233,275,301`；`:217,331-337`；`:358-364` |
+  | “立即报名”“取消报名” | `ActivityDetailView.vue:38,42` |
+  | 仅已发布且未开始可报名；已报名、名额满不能再报；开始后不能取消 | `routes/activities.py:199,201,208,210,224` |
+  | 通知：入社结果、新活动提醒（社团成员）、场地审批反馈、社长收到新申请提醒 | `routes/clubs.py:224,167`；`routes/activities.py:164`；`routes/venues.py:163` |
+  | 铃铛显示未读数；“消息”页是占位页 | `FrontLayout.vue:33,91`；`NotificationView.vue`（仅 `PagePlaceholder`） |
+  | 社长后台六个分区 | `AdminConsoleView.vue:37-54` |
+  | 新建活动为草稿；开始时间须晚于当前；名额须大于 0 | `routes/activities.py:123`；`schemas.py:160` |
+  | 发布后学生可见；已发布可下架；只有草稿可删（社长） | `routes/activities.py:157,178,187` |
+  | 招新分区可通过／拒绝申请、发布招新帖；截止日期不能早于今天 | `ApplicationReviewPanel.vue:86,98`；`routes/clubs.py:271` |
+  | 成员可设为“成员”或“骨干”、可移除；不能变更或移除社长 | `schemas.py:126-129`；`MemberManager.vue:103-104`；`routes/clubs.py:257` |
+  | 场地预约仅社长为本社团提交；今日起 14 天；已被待审或已通过占用的时段不能再约；由系统管理员审批 | `routes/venues.py:57`；`:15`；`:98` 与 `ACTIVE_STATUSES`；`:148` |
+  | 知识库支持 pdf、docx、md、txt，不超过 10 MB | `documents.py:20,21` |
+  | 四个可见级别名称 | `frontend/src/utils/constants.ts:54-57` |
+  | 社长上传本社团资料，系统管理员可上传任意社团 | `routes/kb.py:30-35`（`clubAdmin` 省略取本人社团；`admin` 须指定） |
+  | 问题不超过 500 字 | `schemas.py:194` |
+  | AI 问答页和右下角浮窗 | `router/index.ts` 的 `ai`；`AiFloatingWidget.vue:54-56` |
+  | 没有相关资料时回答“资料中没有相关信息” | `prompts.py:10` |
+  | 对话记录只有本人能看到 | `routes/ai.py:30`（`own_conversation`） |
+  | 管理员可改学生姓名邮箱、启用或禁用；禁用使其退出登录；在任社长要先更换才能禁用 | `routes/admin.py:82,95,99,102` |
+  | 一个人最多管理一个社团 | `models.py:49`（`users.club_id` 唯一）与 `User.club_id` 为单列 |
+  | 管理员不能重置密码、创建或删除账号 | `routes/admin.py` 的全部路由（48、82、95、107、129、211 行）中没有此类接口 |
+
+  其中关键数字（6 位、200 字、500 字、14 天、10 MB、扩展名、四个分类、四个可见级别名称）由 `tests/test_site_guide.py` 与代码常量对照；其余规则靠人工核对。
+- **没做／没确认**：真实模型下的效果；说明小节是否覆盖了学生常问的问题；AI 页面缺 Xmind 中的“社团文档检索框”与社团范围选择（沿用此前记录）；每用户每日提问上限等此前列出的待确认项仍未处理；未 push、未 merge、未 rebase。
+- **待人工审核：权限相关代码**。范围：`backend/app/platform_data.py`（`collect`、`public_activity_filter`、`visible_refs`）、`backend/app/routes/activities.py`（三处改用共享过滤函数）、`backend/app/routes/ai.py`（`usable_history` 对平台来源的校验、审计计数）、`backend/app/serializers.py`（`public_references`）、`backend/app/prompts.py`（`single_line`／`block`）、`backend/tests/test_activity_visibility.py`、`backend/tests/test_ai_platform.py`。结论：
