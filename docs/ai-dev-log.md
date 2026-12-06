@@ -449,3 +449,35 @@
   3. 追问拼接不判断上一轮是否有命中；若上一轮是“你好”之类，拼接无害但无益。是否需要只拼接“上一轮有来源”的问题？（我没做，保持简单。）
   4. 标题含泛词的部分不能靠公共子串命中（如“招新说明汇总”问“招新说明”仍可由规则 A 命中，但“招新说明汇总表”问“招新”不会）；泛词表是否要调整？
 - **待人工审核：权限相关代码**。范围：`backend/app/retrieval.py`（`title_chunks`、`title_match`、`retrieve`）、`backend/app/routes/ai.py`（`followup_query` 及其与 `usable_history` 的衔接）、`backend/tests/test_ai_title_retrieval.py`、`backend/tests/test_ai_followup.py`。结论：
+
+## 检索改进 · 2026-12-06 · 审核意见处理
+
+- **任务（原话摘要）**：对上一节“标题进检索与追问拼接”的审核意见，各自单独提交、补测试、更新记录：①标题命中的片段总数不超过 `TOP_K-1`，优先取最佳命中文档的前 2 个片段，`KB_TOP_K` 默认仍为 3；②追问拼接增加条件：上一轮助手消息有来源才拼接；③标题提取时把泛词当分隔符拆开（“招新说明汇总表”得到“招新”“汇总表”），任一核心词完整出现即命中，泛词表补“简介”，保留 ≥3 字符公共子串规则；④`docs/api.md` 7.10 补充 1000 份上限、泛词表、15 字阈值、200 字符上限、`TOP_K-1` 标题片段上限。不 push／merge／rebase。
+- **改动与 commit**：
+
+  | commit | 内容 |
+  |---|---|
+  | `3cba9f6` | ①：`title_chunks` 增加 `limit`，`retrieve` 传入 `top_k-1`；每个文档先取满 2 个片段，名额有剩余才取下一个文档；`top_k=1` 时不取标题片段。测试：`top_k` 为 1／2／3／5 时标题片段数为 0／1／2／4，最佳命中文档的前 2 个片段在前，其后位置是全文结果 |
+  | `56620ec` | ②：`usable_history` 改为 `usable_messages`（返回通过校验的消息），新增 `previous_sourced_question`：只看最后一问一答，助手消息的已保存来源为空（没有命中，或模型回答了“资料中没有相关信息”）时不拼接；`followup_query` 改为接收这条上一轮问题。测试：上一轮无来源、模型答“没有相关信息”不拼接，有来源（含仅平台来源）拼接 |
+  | `3e7631f` | ③：可见级别词和泛词都当分隔符，核心词按中文段／英数字段取；规则 A（核心词完整出现）、规则 B（≥3 字符公共子串）；泛词表加“简介”。测试：“招新”命中“招新说明汇总表”，“社团”不命中“社团章程”，每个泛词（单独、叠加）都不命中 |
+  | 本记录的提交 | ④：`docs/api.md` 7.10 重写；`docs/ai-smoke-test.md` 增 F36、F37；本日志与 `test-log.md` |
+
+- **行为变化提示**：
+  - 第 3 条使两个字的核心词也能命中：“例会通知”现在拆出“例会”，问“例会什么时候举行”就会带出该文档，这是按审核意见要的效果；代价是问题里恰好含这两个字的无关问句也会带出它。
+  - 第 2 条使上一节“设计（追问拼接）”里“`history` 里有用户问题即拼接”的描述不再准确，以本节为准。上一节的“需要决定”中，第 2 项（`KB_TOP_K` 默认值）和第 3 项（上一轮没有来源时是否拼接）、第 4 项（泛词表）已由本次审核意见处理；`KB_TOP_K` 默认值保持 3。
+  - 上一节的“已有 `site_guide.py` 未提交改动”已按你的要求提交为 `d8c64a9`，但它使 `tests/test_site_guide.py::test_guide_does_not_describe_features_that_do_not_exist` 仍然失败（该断言要求“消息通知”一节含“占位页面”），本次没有处理，见下。
+- **验证（均为本次实际运行）**：
+
+  | 命令 | 结果 |
+  |---|---|
+  | `ruff check .`、`ruff format --check app tests`（backend） | 通过；`build/lib` 副本上同样通过 |
+  | `pytest`（临时 mysql:8.4.11，端口 3308，库 `campus_club_test`，用完已删除） | **404 通过、1 失败**；失败项即 `test_site_guide.py` 那一条，非本次改动引起 |
+  | 新增或更新的测试数量 | `test_title_match.py` 36、`test_ai_title_retrieval.py` 18、`test_ai_followup.py` 21 |
+  | 前端 | 没有改动前端文件，未运行 |
+
+  未验证：真实模型下的效果；冒烟文档 F29–F37 待人工执行；共享库与页面。
+- **未处理／需要决定**：
+  1. `tests/test_site_guide.py` 里要求出现“占位页面”的那一行断言与 `d8c64a9` 冲突，推送前须处理，否则 CI 失败：删掉该行，或改为“不得出现‘通知列表’‘标记已读’字样”。
+  2. 泛词表里不含“章程”“须知”等常见词，它们仍是核心词。
+  3. 两个字的核心词会让问题里含这两个字时就带出该文档（见“行为变化提示”）。若觉得过宽，可以把核心词的最小长度提到 3，但这样“招新”“例会”这类两字词就无法命中。
+- **待人工审核：权限相关代码**。范围：`backend/app/retrieval.py`（`title_terms`、`title_match`、`title_chunks`、`retrieve`）、`backend/app/routes/ai.py`（`usable_messages`、`previous_sourced_question`、`followup_query` 及它们在 `chat` 中的衔接）、`backend/tests/test_ai_title_retrieval.py`、`backend/tests/test_ai_followup.py`。结论：

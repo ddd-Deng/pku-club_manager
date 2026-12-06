@@ -305,3 +305,11 @@ docker rm -f -v campus-club-ai-test
 - 结果：`pytest` 387 通过、1 失败。失败为 `test_site_guide.py::test_guide_does_not_describe_features_that_do_not_exist`，由工作区里未提交的 `backend/app/site_guide.py` 改动引起（删去了要求出现的“占位页面”），不是本次任务的改动；已在日志中记录。`ruff check .` 与 `ruff format --check` 通过，`build/lib` 副本上同样通过。
 - 过程中的发现：①既有的 3 个多轮历史测试在拼接开启后夹具断言变化，已在 `test_ai_api.py` 的 `app_client` 里关闭拼接（原因见 `docs/ai-dev-log.md`）；②`招新说明汇总` 这类标题含泛词的部分不能靠公共子串命中，由测试固定；③审计日志与消息按 `created_at` 排序在同一秒内不稳定，测试改用 `seq` 或集合比较。
 - 未验证：真实模型下的回答；冒烟文档 F29–F35；前端未改动，未运行前端检查。
+
+## 2026-12-06 · 检索改进的审核意见处理（AI 执行）
+
+- 环境同上一条：临时 mysql:8.4.11（端口 3308，库 `campus_club_test`，随机密码仅经环境变量传递，测试后删除）；未读取 `.env`；假模型，pytest 禁止联网。
+- 更新与新增：`test_title_match.py`（36，含泛词作分隔符的拆词结果、“招新”命中“招新说明汇总表”、“社团”不命中“社团章程”、每个泛词不命中）、`test_ai_title_retrieval.py`（18，含标题片段数随 `top_k` 变化、最佳命中文档优先、泛词拆分后的权限场景）、`test_ai_followup.py`（21，含上一轮无来源／答“没有相关信息”不拼接、有来源拼接）。既有测试未改；本次审核意见带来的预期变化只涉及本分支新增的测试（例如“例会通知”不再属于“不命中”的用例）。
+- 结果：`pytest` 404 通过、1 失败（`test_site_guide.py::test_guide_does_not_describe_features_that_do_not_exist`，由已提交的 `d8c64a9` 删去“占位页面”所致，不是本次改动）；`ruff check .`、`ruff format --check` 通过，`build/lib` 副本上同样通过。
+- 过程中的发现：把泛词当分隔符后，“例会通知”拆成两字核心词“例会”，旧测试里“例会什么时候举行不命中”的预期因此变成命中，已按审核意见更新；其余既有测试全部不变。
+- 未验证：真实模型下的回答；冒烟文档 F29–F37；前端未改动，未运行前端检查。
