@@ -27,12 +27,26 @@ def neutralize(text: str) -> str:
     return text.translate(NEUTRALIZE)
 
 
+# 来源头部形如行首的“[3]”。资料中以此开头的行会被当成另一个来源，行首方括号一律替换
+_SOURCE_HEADER = re.compile(r"(?m)^([ \t]*)[\[［](?=\s*\d)")
+
+
+def single_line(text: str) -> str:
+    """标题等单行字段：所有空白（含换行）折成一个空格，使其无法另起一行伪造来源头部。"""
+    return neutralize(" ".join(text.split()))
+
+
+def block(text: str) -> str:
+    """多行正文：中和分隔符，并使任何一行都不能以来源头部“[数字]”开头。"""
+    return _SOURCE_HEADER.sub(r"\1〔", neutralize(text))
+
+
 def build_messages(
     question: str, chunks: Sequence[Chunk], history: Sequence[tuple[str, str]] = ()
 ) -> list[dict[str, str]]:
     """history 为按顺序的 (role, content)；调用方须先按当前权限过滤。"""
     material = "\n\n".join(
-        f"[{number}] 标题：{neutralize(chunk.title)}\n{neutralize(chunk.content)}"
+        f"[{number}] 标题：{single_line(chunk.title)}\n{block(chunk.content)}"
         for number, chunk in enumerate(chunks, 1)
     )
     return [
