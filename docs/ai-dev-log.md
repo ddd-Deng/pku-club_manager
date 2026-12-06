@@ -410,4 +410,5 @@
 
   其中关键数字（6 位、200 字、500 字、14 天、10 MB、扩展名、四个分类、四个可见级别名称）由 `tests/test_site_guide.py` 与代码常量对照；其余规则靠人工核对。
 - **没做／没确认**：真实模型下的效果；说明小节是否覆盖了学生常问的问题；AI 页面缺 Xmind 中的“社团文档检索框”与社团范围选择（沿用此前记录）；每用户每日提问上限等此前列出的待确认项仍未处理；未 push、未 merge、未 rebase。
-- **待人工审核：权限相关代码**。范围：`backend/app/platform_data.py`（`collect`、`public_activity_filter`、`visible_refs`）、`backend/app/routes/activities.py`（三处改用共享过滤函数）、`backend/app/routes/ai.py`（`usable_history` 对平台来源的校验、审计计数）、`backend/app/serializers.py`（`public_references`）、`backend/app/prompts.py`（`single_line`／`block`）、`backend/tests/test_activity_visibility.py`、`backend/tests/test_ai_platform.py`。结论：
+- **待人工审核：权限相关代码**。范围：`backend/app/platform_data.py`（`collect`、`public_activity_filter`、`visible_refs`）、`backend/app/routes/activities.py`（三处改用共享过滤函数）、`backend/app/routes/ai.py`（`usable_history` 对平台来源的校验、审计计数）、`backend/app/serializers.py`（`public_references`）、`backend/app/prompts.py`（`single_line`／`block`）、`backend/tests/test_activity_visibility.py`、`backend/tests/test_ai_platform.py`。结论：审核通过
+  
