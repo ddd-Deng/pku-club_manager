@@ -2,19 +2,22 @@
 
 import time
 from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from typing import NoReturn
 
 from fastapi import APIRouter, Query, Request
 from sqlalchemy import delete, func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
 from app import audit
 from app.common import BusinessError, fail, ok, page_result, utcnow
 from app.llm_client import LLMError
 from app.models import AiConversation, AiMessage, KbDocument
 from app.permissions import Scope, allowed_scope, document_filter, require_club
-from app.platform_data import collect, visible_refs
+from app.platform_data import Source, collect, visible_refs
 from app.prompts import NO_HIT_ANSWER, build_messages, is_no_hit_answer, split_citation
-from app.retrieval import retrieve, search_documents
+from app.retrieval import Chunk, retrieve, search_documents
 from app.schemas import AiChatPayload
 from app.security import CurrentUser, Db, authenticate
 from app.serializers import conversation_data, kb_document_data, message_data, public_references
@@ -108,8 +111,58 @@ def followup_query(question: str, previous: str | None, max_chars: int) -> str:
     return f"{previous[:room]} {question}" if room > 0 else question
 
 
-@router.post("/chat")
-def chat(payload: AiChatPayload, request: Request):
+@dataclass
+class ChatPlan:
+    """“准备”阶段的结果：鉴权、权限范围、检索、历史都已完成，之后不再持有数据库连接。"""
+
+    sessions: sessionmaker[Session]
+    payload: AiChatPayload
+    user_id: str
+    club_id: str | None
+    chunks: list[Chunk]
+    sources: list[Source]
+    history: list[tuple[str, str]]
+    now: datetime
+    model: str
+    started: float
+
+    @property
+    def needs_model(self) -> bool:
+        return bool(self.chunks or self.sources)
+
+    @property
+    def source_count(self) -> int:
+        return len(self.chunks) + len(self.sources)
+
+    def messages(self) -> list[dict[str, str]]:
+        return build_messages(
+            self.payload.question, self.chunks, self.history, self.sources, self.now
+        )
+
+    def log(self, status: audit.Status, **fields) -> None:
+        """写一条审计；调用方保证每次问答只调用一次。"""
+        audit.record(
+            self.sessions,
+            user_id=self.user_id,
+            action="chat",
+            club_id=self.club_id,
+            question_length=len(self.payload.question),
+            # 送入模型的来源总数（知识库片段 + 平台来源）；ref_doc_ids 只记录知识库文档
+            hit_count=self.source_count,
+            ref_doc_ids=list(dict.fromkeys(chunk.document_id for chunk in self.chunks)),
+            model=self.model if self.needs_model else None,
+            status=status,
+            latency_ms=audit.elapsed_ms(self.started),
+            **{"conversation_id": self.payload.conversation_id, **fields},
+        )
+
+
+def prepare_chat(request: Request, payload: AiChatPayload) -> ChatPlan:
+    """问答的共享“准备”：/chat 与 /chat/stream 都经由这里，权限逻辑只有这一份。
+
+    鉴权、对话归属、社团范围、AI 是否启用、权限范围、历史校验、检索与平台数据都在这里完成；
+    失败抛 BusinessError。返回时数据库事务已结束。
+    """
     sessions, llm = request.app.state.sessions, request.app.state.llm
     settings = request.app.state.settings
     question = payload.question
@@ -154,44 +207,31 @@ def chat(payload: AiChatPayload, request: Request):
         # 平台数据不接收用户：任何角色得到的结果相同
         sources = collect(db, query, club_id, now)
 
-    entry = {
-        "user_id": user_id,
-        "action": "chat",
-        "club_id": club_id,
-        "conversation_id": payload.conversation_id,
-        "question_length": len(question),
-        # 送入模型的来源总数（知识库片段 + 平台来源）；ref_doc_ids 只记录知识库文档
-        "hit_count": len(chunks) + len(sources),
-        "ref_doc_ids": list(dict.fromkeys(chunk.document_id for chunk in chunks)),
-        "model": llm.model if chunks or sources else None,
-    }
+    return ChatPlan(
+        sessions, payload, user_id, club_id, chunks, sources, history, now, llm.model, started
+    )
 
-    def log(status: audit.Status, **fields) -> None:
-        audit.record(
-            sessions,
-            status=status,
-            latency_ms=audit.elapsed_ms(started),
-            **{**entry, **fields},
-        )
 
-    # 调用模型期间不持有数据库事务
-    answer, usage, cited = NO_HIT_ANSWER, {}, []
-    if chunks or sources:
-        try:
-            result = llm.chat(build_messages(question, chunks, history, sources, now))
-        except LLMError:
-            log("error", error_code=5000)
-            fail(5000, UNAVAILABLE, 503)
-        usage = {
-            "prompt_tokens": result.prompt_tokens,
-            "completion_tokens": result.completion_tokens,
-        }
-        answer, cited = split_citation(result.content, len(chunks) + len(sources))
+def model_failed(plan: ChatPlan, **usage) -> NoReturn:
+    """模型调用失败（含流式中途失败）：记一条审计并返回 5000。"""
+    plan.log("error", error_code=5000, **usage)
+    fail(5000, UNAVAILABLE, 503)
+
+
+def finish_chat(plan: ChatPlan, content: str | None, usage: dict) -> dict:
+    """问答的共享“收尾”：解析引用、保存一问一答、写审计，返回响应数据。
+
+    content 为模型的完整原文；没有送入任何来源（未调用模型）时为 None。
+    失败时记审计并抛 BusinessError。每次问答审计恰好一条。
+    """
+    payload, chunks, sources = plan.payload, plan.chunks, plan.sources
+    answer, cited = NO_HIT_ANSWER, []
+    if plan.needs_model:
+        answer, cited = split_citation(content or "", plan.source_count)
         if not answer:  # 只有引用行，等同于内容为空
-            log("error", error_code=5000, **usage)
-            fail(5000, UNAVAILABLE, 503)
+            model_failed(plan, **usage)
     seen, references = [], []
-    if (chunks or sources) and not is_no_hit_answer(answer):
+    if plan.needs_model and not is_no_hit_answer(answer):
         # 编号与送入模型的顺序一致：先知识库片段，再平台来源；同一来源只记一次
         numbered = [("document", chunk.document_id, chunk.title, None) for chunk in chunks]
         numbered += [(source.type, source.id, source.title, source.club_id) for source in sources]
@@ -205,12 +245,32 @@ def chat(payload: AiChatPayload, request: Request):
         references = public_references(seen)
 
     try:
-        conversation_id = save_turn(sessions, payload, user_id, club_id, answer, seen)
+        conversation_id = save_turn(
+            plan.sessions, payload, plan.user_id, plan.club_id, answer, seen
+        )
     except BusinessError as error:  # 例如调用模型期间对话已被删除
-        log("error", error_code=error.code, **usage)
+        plan.log("error", error_code=error.code, **usage)
         raise
-    log("ok" if chunks or sources else "no_hit", conversation_id=conversation_id, **usage)
-    return ok({"conversationId": conversation_id, "answer": answer, "references": references})
+    plan.log("ok" if plan.needs_model else "no_hit", conversation_id=conversation_id, **usage)
+    return {"conversationId": conversation_id, "answer": answer, "references": references}
+
+
+@router.post("/chat")
+def chat(payload: AiChatPayload, request: Request):
+    plan = prepare_chat(request, payload)
+    # 调用模型期间不持有数据库事务
+    content, usage = None, {}
+    if plan.needs_model:
+        try:
+            result = request.app.state.llm.chat(plan.messages())
+        except LLMError:
+            model_failed(plan)
+        content = result.content
+        usage = {
+            "prompt_tokens": result.prompt_tokens,
+            "completion_tokens": result.completion_tokens,
+        }
+    return ok(finish_chat(plan, content, usage))
 
 
 def save_turn(sessions, payload: AiChatPayload, user_id, club_id, answer, references) -> str:
