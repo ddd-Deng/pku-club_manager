@@ -31,6 +31,8 @@ const NO_HIT_ANSWER =
   '抱歉，在你有权查看的资料里没有找到相关内容。可以换个问法，或直接向社团负责人询问。'
 /** mock 专用：问题中含该词时模拟模型服务异常，便于手工检查失败提示 */
 const FAILURE_KEYWORD = '模拟故障'
+/** mock 每次只带入这么多个社团的详细介绍（后端为 5 个） */
+const MOCK_CLUB_LIMIT = 2
 
 /** 调用者对某社团的最高可见级别；admin 没有额外权限 */
 function levelFor(user: MockUser, clubId: string): number {
@@ -64,10 +66,17 @@ const GUIDE_WORDS = ['注册', '登录', '入社', '报名']
 function platformReferences(question: string, clubId: string): AiReference[] {
   const inScope = (id: string): boolean => !clubId || id === clubId
   const has = (words: string[]): boolean => words.some((word) => question.includes(word))
-  const clubs = mockDb.clubs
-    .filter((club) => inScope(club.id) && (question.includes(club.name) || has(['社团'])))
-    .slice(0, 2)
+  const matched = mockDb.clubs.filter(
+    (club) => inScope(club.id) && (question.includes(club.name) || has(['社团']))
+  )
+  const clubs = matched
+    .slice(0, MOCK_CLUB_LIMIT)
     .map((club): AiReference => ({ type: 'club', id: club.id, title: club.name, clubId: club.id }))
+  // 与后端一致：详细介绍装不下全部命中的社团时，另附只含名称和分类的名单
+  const directory: AiReference[] =
+    matched.length > MOCK_CLUB_LIMIT
+      ? [{ type: 'club_list', id: 'club-directory', title: '全部社团名单' }]
+      : []
   const activities = has(ACTIVITY_WORDS)
     ? mockDb.activities
         .filter(
@@ -98,8 +107,8 @@ function platformReferences(question: string, clubId: string): AiReference[] {
   const guide = has(GUIDE_WORDS)
     ? [{ type: 'guide', id: 'guide-account', title: '注册与登录' } satisfies AiReference]
     : []
-  // 网站说明排在最前，与后端的编号顺序一致
-  return [...guide, ...clubs, ...activities, ...notices]
+  // 网站说明排在最前，其次是社团名单，与后端的编号顺序一致
+  return [...guide, ...directory, ...clubs, ...activities, ...notices]
 }
 
 function record(
