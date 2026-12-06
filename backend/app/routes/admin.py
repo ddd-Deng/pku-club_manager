@@ -1,5 +1,5 @@
 from datetime import UTC
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Query
 from pydantic import AwareDatetime
@@ -216,8 +216,8 @@ def audit_logs(
     clubId: str = Query("", max_length=36),
     action: Action | None = None,
     status: Status | None = None,
-    start: AwareDatetime | None = Query(None, alias="from"),
-    end: AwareDatetime | None = Query(None, alias="to"),
+    start: Annotated[AwareDatetime | None, Query(alias="from")] = None,
+    end: Annotated[AwareDatetime | None, Query(alias="to")] = None,
     page: int = Query(1, ge=1),
     pageSize: int = Query(10, ge=1, le=100),
 ):
