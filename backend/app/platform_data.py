@@ -43,6 +43,8 @@ def upcoming_activity_filter(now: datetime) -> ColumnElement[bool]:
 BEIJING = timezone(timedelta(hours=8))
 TYPE_LABELS = {
     "club": "社团",
+    # 不以“社团”开头：避免与“类型：社团”的计数和匹配混淆
+    "club_list": "全部社团名单",
     "activity": "活动",
     "notice": "社团公告",
     "recruitment": "招新",
@@ -54,6 +56,11 @@ CLUB_LIMIT, ACTIVITY_LIMIT, NOTICE_LIMIT, RECRUITMENT_LIMIT = 5, 5, 5, 3
 CLUB_DESCRIPTION_CHARS, CLUB_INTRODUCTION_CHARS = 200, 300
 ACTIVITY_DESCRIPTION_CHARS, NOTICE_CHARS, RECRUITMENT_CHARS = 200, 300, 300
 TOTAL_CHARS = 4000
+# 社团名单：命中的社团超过 CLUB_LIMIT 时，另附一份只含名称和分类的名单（最多列出这么多个），
+# 让“有哪些社团”能说全；详细介绍仍只带前 CLUB_LIMIT 个
+DIRECTORY_LIMIT = 50
+DIRECTORY_ID = "club-directory"
+DIRECTORY_TITLE = "全部社团名单"
 
 # 触发词。“社团”只是泛指；具体社团由名称、标签、分类名识别
 CLUB_WORDS = ("社团",)
@@ -104,6 +111,16 @@ def _club_source(db: Session, club: Club) -> Source:
     return Source("club", club.id, plain_text(club.name), text, club.id)
 
 
+def _directory_source(clubs: list[Club]) -> Source:
+    """所有命中社团的名称与分类，一行一个；只含匿名可见的公开信息，不含成员或申请数据。"""
+    lines = [f"- {plain_text(club.name)}（{plain_text(club.category)}）" for club in clubs]
+    shown = lines[:DIRECTORY_LIMIT]
+    text = f"共 {len(clubs)} 个社团，只列名称和分类：\n" + "\n".join(shown)
+    if len(lines) > len(shown):
+        text += f"\n……另有 {len(lines) - len(shown)} 个社团未列出"
+    return Source("club_list", DIRECTORY_ID, DIRECTORY_TITLE, text)
+
+
 def _activity_phase(item: Activity, now: datetime) -> str:
     """以结束时间为准：状态字段由后台任务延迟更新，不能据此判断是否已结束。"""
     if item.end_time <= now:
@@ -152,6 +169,9 @@ def collect(db: Session, question: str, club_id: str | None, now: datetime) -> l
         Source("guide", section.id, section.title, clip(section.body, GUIDE_CHARS))
         for section in match(question)
     ]
+    # 名单紧跟说明之后、详细介绍之前：总字数超限时先丢后面的详细介绍，名单尽量保住
+    if len(club_hits) > CLUB_LIMIT:
+        sources.append(_directory_source(club_hits))
     sources += [_club_source(db, club) for club in club_hits[:CLUB_LIMIT]]
 
     titles = db.execute(select(Activity.id, Activity.title).where(public_activity_filter())).all()
@@ -228,6 +248,9 @@ def visible_refs(db: Session, refs: Iterable[dict]) -> set[tuple[str, str]]:
     alive: set[tuple[str, str]] = {
         ("guide", item) for item in wanted.get("guide", set()) & SECTION_IDS
     }
+    # 社团名单由公开的社团数据生成，始终存在
+    if DIRECTORY_ID in wanted.get("club_list", set()):
+        alive.add(("club_list", DIRECTORY_ID))
 
     def keep(kind: str, ids: Iterable[str]) -> None:
         alive.update((kind, item) for item in ids)
