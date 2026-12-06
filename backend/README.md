@@ -65,7 +65,16 @@ VITE_API_BASE_URL=http://127.0.0.1:8080
 
 ## AI 知识库与问答
 
-需要迁移 `0004`（升级前先备份；共享开发库由维护者执行，不要自行迁移）。拉取代码后重新安装依赖（新增 `pypdf`、`python-docx`、`python-multipart`，`httpx` 改为运行依赖）。
+需要迁移 `0004`（新建 5 张表，不修改已有表）。共享开发库与课程网站使用同一个数据库：代码推送到 `main` 后，课程服务器的部署脚本会先创建加密备份，再升级共享库，**组员不要自行迁移**。
+
+组员在升级完成后（可用网站 `version.json` 的提交号核对）更新本机：
+
+1. 在项目根目录 `git pull`。
+2. 在 `backend/` 重新安装依赖（新增 `pypdf`、`python-docx`、`python-multipart`，`httpx` 改为运行依赖）：macOS／Linux 用 `./.venv/bin/python -m pip install -e '.[dev]'`，Windows 用 `.\.venv\Scripts\python.exe -m pip install -e '.[dev]'`。
+3. 在 `frontend/` 运行 `npm ci`。
+4. 重启后端和前端。若升级尚未完成就使用新代码，只有 AI 问答与知识库页面会报错，其他功能不受影响。
+
+`LLM_API_KEY` 只写在本机 `backend/.env`，不要提交或发到群里。
 
 模型配置见 `.env.example` 的 `LLM_*`，走 OpenAI 兼容接口；`LLM_API_KEY` 留空时问答返回“AI 功能暂未启用”，上传、检索、审计仍可用。`KB_*` 为检索与 pdf 解析限制。资料切片存入数据库，提问时相关片段会发送给所配置的模型平台。部署限制见 [部署限制](../docs/deployment-limits.md)。
 
