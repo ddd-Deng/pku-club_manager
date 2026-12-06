@@ -39,6 +39,8 @@ FOLLOWUP_QUERY_LIMIT = 200
 TITLE_LENGTH = 30
 # 流式等待模型出字时，每隔这么久发一行 SSE 注释作为心跳
 HEARTBEAT_SECONDS = 15
+# 流结束时等待读取上游的任务退出的最长时间
+PUMP_CLOSE_SECONDS = 2
 # 审计里 error_code=499 表示客户端中断（流式回答中途断开）
 CLIENT_CLOSED = 499
 UNAVAILABLE = "AI 服务暂时不可用"
@@ -368,6 +370,10 @@ async def chat_events(llm: ChatModel, plan: ChatPlan) -> AsyncIterator[str]:
     finally:
         if pump is not None:
             pump.cancel()
+            # 等读取任务真正结束，使上游连接在响应收尾前就已关闭；
+            # 即使正在被取消也要等，但最多 PUMP_CLOSE_SECONDS 秒
+            with anyio.CancelScope(shield=True), anyio.move_on_after(PUMP_CLOSE_SECONDS):
+                await asyncio.gather(pump, return_exceptions=True)
 
 
 class EventStreamResponse(StreamingResponse):
