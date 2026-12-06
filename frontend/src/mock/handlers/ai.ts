@@ -19,14 +19,16 @@ import {
   requireAuth,
   requireClubOwner,
   requireRole,
-  type MockContext
+  type MockContext,
+  type MockStreamPlan
 } from '../registry'
 
 const LEVELS: Record<KbVisibility, number> = { public: 1, member: 2, officer: 3, manager: 4 }
 const MEMBER_LEVELS = { member: 2, officer: 3, owner: 4 } as const
 const EXTENSIONS = ['.pdf', '.docx', '.md', '.txt']
 const MAX_FILE_SIZE = 10 * 1024 * 1024
-const NO_HIT_ANSWER = '抱歉，在你有权查看的资料里没有找到相关内容。可以换个问法，或直接向社团负责人询问。'
+const NO_HIT_ANSWER =
+  '抱歉，在你有权查看的资料里没有找到相关内容。可以换个问法，或直接向社团负责人询问。'
 /** mock 专用：问题中含该词时模拟模型服务异常，便于手工检查失败提示 */
 const FAILURE_KEYWORD = '模拟故障'
 
@@ -209,7 +211,20 @@ mockRoute('DELETE', '/api/kb/documents/:id', (ctx) => {
   return null
 })
 
-mockRoute('POST', '/api/ai/chat', (ctx): AiChatResult => {
+interface ChatPlan {
+  user: MockUser
+  question: string
+  clubId: string
+  existing: MockConversation | null
+  documents: KbDocument[]
+  references: AiReference[]
+  answer: string
+  /** 问题含 FAILURE_KEYWORD：模拟模型服务异常 */
+  failing: boolean
+}
+
+/** 校验与计算回答，不产生任何保存；/chat 与 /chat/stream 共用 */
+function planChat(ctx: MockContext): ChatPlan {
   const user = requireAuth(ctx)
   const question = readString(ctx.data, 'question')
   if (!question || question.length > 500) {
@@ -223,28 +238,36 @@ mockRoute('POST', '/api/ai/chat', (ctx): AiChatResult => {
   }
   const clubId = existing ? (existing.clubId ?? '') : requested
   if (clubId) requireClub(clubId)
-  if (question.includes(FAILURE_KEYWORD)) {
-    record(user, 'chat', 'error', {
-      clubId: clubId || null,
-      questionLength: question.length,
-      errorCode: 5000
-    })
-    throw new MockError(5000, 'AI 服务暂时不可用')
-  }
-
-  const documents = retrievable(user, clubId).slice(0, 2)
-  const references: AiReference[] = [
-    ...documents.map((item): AiReference => ({
-      type: 'document',
-      id: item.id,
-      docId: item.id,
-      title: item.title
-    })),
-    ...platformReferences(question, clubId)
-  ]
+  const failing = question.includes(FAILURE_KEYWORD)
+  const documents = failing ? [] : retrievable(user, clubId).slice(0, 2)
+  const references: AiReference[] = failing
+    ? []
+    : [
+        ...documents.map((item): AiReference => ({
+          type: 'document',
+          id: item.id,
+          docId: item.id,
+          title: item.title
+        })),
+        ...platformReferences(question, clubId)
+      ]
   const answer = references.length
     ? '【mock 回答】这是演示用的固定回答，未解析任何文档内容。'
     : NO_HIT_ANSWER
+  return { user, question, clubId, existing, documents, references, answer, failing }
+}
+
+function recordFailure(plan: ChatPlan): void {
+  record(plan.user, 'chat', 'error', {
+    clubId: plan.clubId || null,
+    questionLength: plan.question.length,
+    errorCode: 5000
+  })
+}
+
+/** 保存一问一答并记审计；流式只在正常结束时调用 */
+function commitChat(plan: ChatPlan): AiChatResult {
+  const { user, question, clubId, existing, documents, references, answer } = plan
   const now = new Date().toISOString()
   const conversation: MockConversation = existing ?? {
     id: `conv-${crypto.randomUUID()}`,
@@ -282,6 +305,34 @@ mockRoute('POST', '/api/ai/chat', (ctx): AiChatResult => {
     model: references.length ? 'mock-model' : null
   })
   return { conversationId: conversation.id, answer, references }
+}
+
+mockRoute('POST', '/api/ai/chat', (ctx): AiChatResult => {
+  const plan = planChat(ctx)
+  if (plan.failing) {
+    recordFailure(plan)
+    throw new MockError(5000, 'AI 服务暂时不可用')
+  }
+  return commitChat(plan)
+})
+
+/**
+ * 流式问答：没有来源时与后端一样直接返回 JSON；有来源时返回流式计划，由 mock 层按
+ * status → delta → done 的顺序模拟。中途停止则不保存（commit 不会被调用）。
+ */
+mockRoute('POST', '/api/ai/chat/stream', (ctx): AiChatResult | MockStreamPlan => {
+  const plan = planChat(ctx)
+  if (!plan.failing && plan.references.length === 0) return commitChat(plan)
+  return {
+    mockStream: true,
+    docCount: plan.documents.length,
+    platformCount: plan.references.length - plan.documents.length,
+    text: plan.failing ? '【mock 回答】正在生成…' : plan.answer,
+    failure: plan.failing
+      ? { code: 5000, message: 'AI 服务暂时不可用', record: () => recordFailure(plan) }
+      : undefined,
+    commit: () => commitChat(plan)
+  }
 })
 
 mockRoute('GET', '/api/ai/documents/search', (ctx) => {

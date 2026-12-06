@@ -4,11 +4,14 @@ import type {
   AiConversation,
   AiConversationDetail,
   AiSearchQuery,
+  AiStreamDone,
+  AiStreamHandlers,
+  AiStreamStatus,
   KbDocument
 } from '@/types/ai'
 import type { PageQuery, PageResult } from '@/types/common'
 
-import { ApiError, request } from './request'
+import { ApiError, request, requestStream } from './request'
 
 /** 模型调用可能较慢，单独放宽超时；须大于后端模型超时（默认 60 秒） */
 const CHAT_TIMEOUT_MS = 70000
@@ -37,6 +40,49 @@ export function chat(payload: AiChatPayload): Promise<AiChatResult> {
     timeout: CHAT_TIMEOUT_MS,
     silent: true
   })
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
+}
+
+/**
+ * 流式 RAG 问答（POST /api/ai/chat/stream）。
+ *
+ * 没有来源时服务端直接返回 JSON，这里按 truncated=false 的最终结果返回；
+ * 否则边读事件边回调 handlers，返回 done 事件的最终结果（回答以它为准）。
+ * error 事件抛 ApiError；流结束却没有 done 也没有 error 抛 ApiError(-1)；signal 中止抛 AbortError。
+ * 失败提示同样由调用方用 chatErrorMessage 展示。
+ */
+export async function chatStream(
+  payload: AiChatPayload,
+  handlers: AiStreamHandlers = {},
+  signal?: AbortSignal
+): Promise<AiStreamDone> {
+  const outcome: { done?: AiStreamDone; error?: ApiError } = {}
+  const direct = await requestStream<AiChatResult>(
+    { method: 'POST', url: '/api/ai/chat/stream', data: payload, silent: true },
+    (event, data) => {
+      if (!isRecord(data)) return
+      if (event === 'status') {
+        handlers.onStatus?.(data as unknown as AiStreamStatus)
+      } else if (event === 'delta') {
+        if (typeof data.text === 'string') handlers.onDelta?.(data.text)
+      } else if (event === 'done') {
+        outcome.done = { ...(data as unknown as AiStreamDone), truncated: data.truncated === true }
+      } else if (event === 'error') {
+        outcome.error = new ApiError(
+          typeof data.code === 'number' ? data.code : 5000,
+          typeof data.message === 'string' ? data.message : '请求失败'
+        )
+      }
+    },
+    signal
+  )
+  if (direct) return { ...direct, truncated: false }
+  if (outcome.error) throw outcome.error
+  if (!outcome.done) throw new ApiError(-1, '网络异常，连接已中断')
+  return outcome.done
 }
 
 /** 社团文档检索 */

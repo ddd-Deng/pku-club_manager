@@ -56,6 +56,28 @@ export interface AiChatResult {
   references: AiReference[]
 }
 
+/** 流式问答的进度阶段：只含阶段和数量，不含资料标题或正文 */
+export type AiStreamStage = 'retrieved' | 'generating'
+
+export interface AiStreamStatus {
+  stage: AiStreamStage
+  /** 送入模型的知识库片段数（retrieved 阶段） */
+  docCount?: number
+  /** 送入模型的平台来源数（retrieved 阶段） */
+  platformCount?: number
+}
+
+/** 流式问答的最终结果（done 事件）；truncated 为 true 表示回答可能不完整 */
+export interface AiStreamDone extends AiChatResult {
+  truncated: boolean
+}
+
+export interface AiStreamHandlers {
+  onStatus?: (status: AiStreamStatus) => void
+  /** 文字增量，已去掉引用行；最终回答以返回值为准 */
+  onDelta?: (text: string) => void
+}
+
 export interface AiSearchQuery {
   keyword: string
   clubId?: string
@@ -69,6 +91,8 @@ export interface AiMessage {
   content: string
   references: AiReference[]
   createdAt: string
+  /** 仅前端本地：刚生成的回答被截断时为 true，不入库，刷新后不再显示 */
+  truncated?: boolean
 }
 
 export interface AiConversation {
