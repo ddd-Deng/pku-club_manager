@@ -412,3 +412,40 @@
 - **没做／没确认**：真实模型下的效果；说明小节是否覆盖了学生常问的问题；AI 页面缺 Xmind 中的“社团文档检索框”与社团范围选择（沿用此前记录）；每用户每日提问上限等此前列出的待确认项仍未处理；未 push、未 merge、未 rebase。
 - **待人工审核：权限相关代码**。范围：`backend/app/platform_data.py`（`collect`、`public_activity_filter`、`visible_refs`）、`backend/app/routes/activities.py`（三处改用共享过滤函数）、`backend/app/routes/ai.py`（`usable_history` 对平台来源的校验、审计计数）、`backend/app/serializers.py`（`public_references`）、`backend/app/prompts.py`（`single_line`／`block`）、`backend/tests/test_activity_visibility.py`、`backend/tests/test_ai_platform.py`。结论：审核通过
   
+## 检索改进 · 2026-12-06 · 标题进检索与追问拼接
+
+- **任务（原话摘要）**：解决“资料明明在却答没有相关信息”的两处：①检索只搜正文，用户问“招新说明里写了什么”时标题搜不到，要让标题进检索，且权限先于标题匹配（无权文档的标题不得参与匹配或影响结果，`clubId` 只缩小，admin 无特权）；②追问“那地点呢”单独检索只有两个字，要在短追问时拼上上一轮用户问题，且只用服务端校验过的可用历史，被截断的轮次不得参与。新分支 `feat/ai-retrieval-tuning`，从 `main` 开（`feat/ai-platform-data` 此前已合并并推送，无需从它开）。不 push／merge／rebase，不读 `.env`，只用虚构数据。
+- **改动与 commit**：
+
+  | commit | 内容 |
+  |---|---|
+  | `97ac58a` | 标题检索：`retrieval.py` 新增 `title_terms`／`title_match`／`title_chunks`／`retrieve`；问答改用 `retrieve`；`search()` 与 `search_documents()` 不变。测试 `test_title_match.py`（24）、`test_ai_title_retrieval.py`（16） |
+  | `9972db0` | 追问拼接：`routes/ai.py` 新增 `followup_query`，检索与平台数据触发都用拼接后的查询词；`KB_FOLLOWUP_MAX_CHARS`（默认 15，0 关闭）加入 `config.py` 与 `.env.example`；测试 `test_ai_followup.py`（18）。`test_ai_api.py` 的 `app_client` 关闭拼接，原因见下 |
+  | 本记录的提交 | `docs/api.md` 7.4／7.5／7.10、`backend/README.md`、`CLAUDE.md`、`docs/ai-smoke-test.md` 新增 6.5（F29–F35，结果栏待人工填写）、本日志与 `test-log.md` |
+
+- **设计（标题检索）**：
+  1. **权限先于匹配**：先用 `document_filter`（SQL 层：未删除、可见级别、`clubId` 只缩小）取出可访问文档的 id 与标题（按新到旧最多 1000 份），再只在这些标题里匹配。取片段时再经 `chunk_filter` 一次。`collect`／`search` 等其他路径不受影响。
+  2. **核心标题**：去掉扩展名、开头“编号+分隔符”（`02_`、`1.`；纯数字开头如 `2026年度…` 不算编号）、文件名里的可见级别词（公开、会员、成员、骨干、管理者），再拆成中文连续段／英数字连续段（因此 `招新说明v2` 的版本号后缀不影响）。
+  3. **命中规则**（任一词段满足）：A. 长度 ≥2、去掉泛词后仍 ≥2、不是纯数字，且完整出现在问题里；B. 与问题有 ≥3 个字符的公共子串（泛词先替换为占位符，所以泛词不能构成公共子串，纯数字不算）。泛词表：社团、资料、说明、通知、文档、文件、内容、信息、公告、介绍。规则 A 排在 B 前，A 按词段长度、B 按公共 3 字片段数，同分新文档在前。
+  4. **取片段与合并**：至多 2 个文档、每个取开头 2 个片段，与全文结果按（文档，内容）去重，标题命中在前，总数仍受 `KB_TOP_K`。
+  5. **相关度**：标题命中的片段记为常量 `TITLE_SCORE = 1_000_000.0`——它不来自全文检索，不与全文相关度比较，也不受 `KB_MIN_SCORE` 限制，固定排在前面。`scripts/kb_scores.py` 仍调用 `search`，不显示标题命中。
+  6. **`/documents/search` 的结论**：不需要、也没有改动。它本来就按“关键词子串”匹配标题（`KbDocument.title.contains(keyword)`）再补正文命中；问答的模糊规则是为“整句问题”设计的，用在搜索框关键词上会让结果变得难以预期。有测试固定其行为。
+- **设计（追问拼接）**：`followup_query(question, history, max_chars)`：当前问题 ≤ 阈值且 `history`（`usable_history` 截断之后的服务端历史）里有用户问题时，查询词 = 最近一条上一轮用户问题 + 空格 + 当前问题，总长度 ≤200（超出时截短上一轮问题，当前问题完整）。拼接只用于检索，送入提示词的【问题】、保存的消息和审计的 `questionLength` 仍是当前问题原文；无命中仍不调用模型。请求体本来就拒绝多余字段（`extra="forbid"`），客户端无法传入历史。
+  - **平台数据是否也用拼接后的查询词（我的判断：用）**：平台数据的触发是关键词规则，追问“那公告呢”“那时间呢”同样依赖上一轮的主题（社团名、“活动”等）；不拼接就会出现知识库能续、平台数据不能续的不一致。权限不受影响（平台数据与用户无关）。代价：话题切换后的短句（如“谢谢”）也可能带出上一轮的平台数据，由模型自行判断；有测试固定这一行为。
+- **既有测试**：一条未改。唯一改动是 `test_ai_api.py` 的 `app_client` 把 `kb_followup_max_chars` 设为 0：该文件的多轮对话测试验证历史截断与权限，需要每一轮独立检索，拼接后检索范围变宽，夹具里的断言（如 `{'venue'}`）就变成 `{'inner','open','venue'}`；拼接本身由新文件覆盖。
+- **验证（均为本次实际运行）**：
+
+  | 命令 | 结果 |
+  |---|---|
+  | `ruff check .`／`ruff format --check app tests`（backend） | 通过；`build/lib` 副本上复现 CI 路径同样通过 |
+  | `pytest`（临时 mysql:8.4.11，端口 3308，库 `campus_club_test`，用完已删除） | **387 通过、1 失败**；失败的是 `tests/test_site_guide.py::test_guide_does_not_describe_features_that_do_not_exist`，原因见下，不是本任务引起 |
+  | 前端 | 没有改动前端文件，未运行 |
+
+  **未验证**：真实模型下的效果（标题命中后回答是否变好、追问是否真能答出）；冒烟文档 F29–F35 待人工执行；共享库与页面。
+- **工作区里不属于本任务的改动**：`backend/app/site_guide.py` 有未提交的修改（删去“消息”页占位说明和“管理员不能重置密码、创建或删除账号”两句），我没有改动也没有提交它。它使 `test_site_guide.py` 里要求“消息通知一节写明占位页面”的断言失败；该改动提交前须决定是同步改测试，还是恢复那句话。
+- **没做／需要决定**：
+  1. `site_guide.py` 的上述改动如何处理（见上）。
+  2. 标题命中最多占 4 个片段，默认 `KB_TOP_K=3` 时会挤掉部分全文结果；是否把默认值提到 4？（我没改。）
+  3. 追问拼接不判断上一轮是否有命中；若上一轮是“你好”之类，拼接无害但无益。是否需要只拼接“上一轮有来源”的问题？（我没做，保持简单。）
+  4. 标题含泛词的部分不能靠公共子串命中（如“招新说明汇总”问“招新说明”仍可由规则 A 命中，但“招新说明汇总表”问“招新”不会）；泛词表是否要调整？
+- **待人工审核：权限相关代码**。范围：`backend/app/retrieval.py`（`title_chunks`、`title_match`、`retrieve`）、`backend/app/routes/ai.py`（`followup_query` 及其与 `usable_history` 的衔接）、`backend/tests/test_ai_title_retrieval.py`、`backend/tests/test_ai_followup.py`。结论：
