@@ -36,7 +36,8 @@ export interface AiChatPayload {
 }
 
 /** 答案引用的来源类型：知识库文档，或网站公开的平台数据 */
-export type AiReferenceType = 'document' | 'club' | 'activity' | 'notice' | 'recruitment' | 'guide'
+export type AiReferenceType =
+  'document' | 'club' | 'club_list' | 'activity' | 'notice' | 'recruitment' | 'guide'
 
 /** 答案引用的来源 */
 export interface AiReference {

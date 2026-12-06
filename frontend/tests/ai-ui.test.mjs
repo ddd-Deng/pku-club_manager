@@ -176,3 +176,10 @@ test('audit error codes: 499 reads as client interrupted, others stay numeric', 
   assert.equal(formatAuditErrorCode(5000), 5000)
   assert.equal(formatAuditErrorCode(null), '—')
 })
+
+test('the club list reference is labelled as such and links to the club plaza', async () => {
+  const { referenceRoute, referenceText } = await setup()
+  const list = { type: 'club_list', id: 'club-directory', title: '全部社团名单' }
+  assert.equal(referenceText(list), '社团名单｜全部社团名单')
+  assert.deepEqual(referenceRoute(list), { name: 'club-plaza' })
+})

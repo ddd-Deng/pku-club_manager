@@ -123,7 +123,16 @@ test('references carry a type; platform sources are identical for every role and
   assert.deepEqual(platform(ask('2021002', '近期有什么活动')), student)
   assert.ok(!student.some((item) => ['a-draft', 'a-old'].includes(item.id)))
 
-  const clubs = platform(ask('2024001', '有哪些社团'))
+  const listed = platform(ask('2024001', '有哪些社团'))
+  // 命中的社团多于详细介绍的上限时，另附一条社团名单
+  assert.equal(
+    listed
+      .filter((item) => item.type === 'club_list')
+      .map((item) => item.id)
+      .join(','), // 数组来自 vm 沙箱，按字符串比较
+    'club-directory'
+  )
+  const clubs = listed.filter((item) => item.type !== 'club_list')
   assert.ok(
     clubs.length > 0 && clubs.every((item) => item.type === 'club' && item.clubId === item.id)
   )
