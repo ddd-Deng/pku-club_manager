@@ -243,6 +243,25 @@ python3 ~/campus-club-web/server_web.py restart
 python3 ~/campus-club-web/server_web.py stop
 ```
 
+### 让线上 AI 问答可用（模型配置）
+
+服务器上的网站默认没有模型密钥，AI 页面会显示“AI 功能暂未启用”。模型配置放在服务器上的一个私有文件 `~/campus-club-web/llm.env`，由 `server_web.py` 在启动网站时读取；它**不在仓库里**，每次自动部署重启网站后依然有效。
+
+文件格式是每行一个 `名字=值`，只认下面这些名字，其他一律忽略（所以它改不了数据库地址或 token 密钥）：`LLM_API_KEY`、`LLM_BASE_URL`、`LLM_MODEL`、`LLM_REASONING_EFFORT`、`LLM_MAX_TOKENS`、`LLM_TIMEOUT_SECONDS`、`LLM_STREAM_MAX_SECONDS`。**文件权限必须是 600**，否则会被忽略并在 `website.log` 里写一行提示。日志只记录读到了哪些名字，不记录值。
+
+在服务器上创建（密钥只在终端里输入，不要发群里，也不要写进仓库）：
+
+```bash
+umask 077
+read -rs KEY          # 回车后粘贴密钥，屏幕不显示，再按回车
+printf 'LLM_API_KEY=%s\nLLM_BASE_URL=https://open.bigmodel.cn/api/paas/v4\nLLM_MODEL=glm-5.3-flash\nLLM_REASONING_EFFORT=low\n' "$KEY" > ~/campus-club-web/llm.env
+unset KEY
+chmod 600 ~/campus-club-web/llm.env
+python3 ~/campus-club-web/server_web.py restart
+```
+
+关闭 AI：删除该文件并 `restart`，同时到模型平台删除密钥。修改文件后也要 `restart` 才生效。服务器上运行的是 `~/campus-club-web/server_web.py` 这份副本，仓库里的 `scripts/server_web.py` 改动需要由维护者复制过去才生效。
+
 网站监听服务器 `0.0.0.0:18087`，日志在 `~/campus-club-web/website.log`。管理脚本仅管理本组网站，不会停止共享数据库。后端意外退出时守护进程自动重启；整个 DSW 实例停止后，维护者仍需先恢复数据库再运行 `start`。
 
 **课堂演示网址** [打开校园社团管理系统](https://definite-flinch-buzz.ngrok-free.dev)。同学直接用浏览器打开，首次看到 ngrok 提示时点击 **Visit Site**。首页和社团广场可直接浏览，登录后按原有角色权限操作。此站点与小组开发环境共用数据库，线上演示操作会写入共享库。
