@@ -1,18 +1,25 @@
 """RAG 问答、文档检索与个人对话接口。"""
 
+import asyncio
+import json
+import logging
 import time
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 from typing import NoReturn
 
+import anyio
 from fastapi import APIRouter, Query, Request
+from fastapi.responses import StreamingResponse
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session, sessionmaker
+from starlette.concurrency import run_in_threadpool
 
 from app import audit
 from app.common import BusinessError, fail, ok, page_result, utcnow
-from app.llm_client import LLMError
+from app.llm_client import ChatModel, LLMError, is_truncated
 from app.models import AiConversation, AiMessage, KbDocument
 from app.permissions import Scope, allowed_scope, document_filter, require_club
 from app.platform_data import Source, collect, visible_refs
@@ -21,13 +28,19 @@ from app.retrieval import Chunk, retrieve, search_documents
 from app.schemas import AiChatPayload
 from app.security import CurrentUser, Db, authenticate
 from app.serializers import conversation_data, kb_document_data, message_data, public_references
+from app.stream_text import CitationHold
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/ai", tags=["AI 问答"])
 
 HISTORY_MESSAGES = 10
 # 追问拼接后的检索词总长度上限
 FOLLOWUP_QUERY_LIMIT = 200
 TITLE_LENGTH = 30
+# 流式等待模型出字时，每隔这么久发一行 SSE 注释作为心跳
+HEARTBEAT_SECONDS = 15
+# 审计里 error_code=499 表示客户端中断（流式回答中途断开）
+CLIENT_CLOSED = 499
 UNAVAILABLE = "AI 服务暂时不可用"
 NOT_ENABLED = "AI 功能暂未启用"
 
@@ -125,6 +138,7 @@ class ChatPlan:
     now: datetime
     model: str
     started: float
+    logged: bool = False
 
     @property
     def needs_model(self) -> bool:
@@ -140,7 +154,10 @@ class ChatPlan:
         )
 
     def log(self, status: audit.Status, **fields) -> None:
-        """写一条审计；调用方保证每次问答只调用一次。"""
+        """写一条审计；每次问答至多一条，重复调用被忽略。"""
+        if self.logged:
+            return
+        self.logged = True
         audit.record(
             self.sessions,
             user_id=self.user_id,
@@ -271,6 +288,111 @@ def chat(payload: AiChatPayload, request: Request):
             "completion_tokens": result.completion_tokens,
         }
     return ok(finish_chat(plan, content, usage))
+
+
+def sse(event: str, data: dict) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+async def blocking(function: Callable, *args, **kwargs):
+    """在线程池里执行同步的数据库收尾；被取消时也要做完，避免保存和审计各丢一半。"""
+    with anyio.CancelScope(shield=True):
+        return await run_in_threadpool(partial(function, *args, **kwargs))
+
+
+async def pump_model(llm: ChatModel, plan: ChatPlan, queue: asyncio.Queue) -> None:
+    """把上游的流读进队列，使主循环可以在等待期间发心跳；错误作为队列里的一项传出。"""
+    try:
+        async for chunk in llm.stream(plan.messages()):
+            await queue.put(chunk)
+        await queue.put(None)
+    except Exception as error:
+        await queue.put(error)
+
+
+async def chat_events(llm: ChatModel, plan: ChatPlan) -> AsyncIterator[str]:
+    """/chat/stream 的事件流。流开始后的失败只能用 error 事件表达；审计恰好一条。"""
+    usage: dict = {}
+    finish_reason = None
+    hold, parts = CitationHold(), []
+    queue: asyncio.Queue = asyncio.Queue()
+    pump = None
+    try:
+        yield sse(
+            "status",
+            {
+                "stage": "retrieved",
+                "docCount": len(plan.chunks),
+                "platformCount": len(plan.sources),
+            },
+        )
+        pump = asyncio.create_task(pump_model(llm, plan, queue))
+        yield sse("status", {"stage": "generating"})
+        while True:
+            try:
+                item = await asyncio.wait_for(queue.get(), HEARTBEAT_SECONDS)
+            except TimeoutError:
+                yield ": ping\n\n"
+                continue
+            if item is None:
+                break
+            if isinstance(item, Exception):
+                raise item
+            if item.text:
+                parts.append(item.text)
+                if delta := hold.feed(item.text):
+                    yield sse("delta", {"text": delta})
+            else:
+                finish_reason = item.finish_reason
+                usage = {
+                    "prompt_tokens": item.prompt_tokens,
+                    "completion_tokens": item.completion_tokens,
+                }
+        data = await blocking(finish_chat, plan, "".join(parts), usage)
+        yield sse("done", {**data, "truncated": is_truncated(finish_reason)})
+    except LLMError:
+        try:
+            await blocking(model_failed, plan, **usage)
+        except BusinessError as error:
+            yield sse("error", {"code": error.code, "message": error.message})
+    except BusinessError as error:  # finish_chat 已经记过审计
+        yield sse("error", {"code": error.code, "message": error.message})
+    except (GeneratorExit, asyncio.CancelledError):
+        # 客户端中途断开：不保存回答；同步写审计，此时不能再等待
+        plan.log("error", error_code=CLIENT_CLOSED)
+        raise
+    except Exception as error:
+        logger.error("流式问答异常：%s", type(error).__name__)
+        plan.log("error", error_code=5000)
+        yield sse("error", {"code": 5000, "message": UNAVAILABLE})
+    finally:
+        if pump is not None:
+            pump.cancel()
+
+
+class EventStreamResponse(StreamingResponse):
+    """发送中途失败（例如客户端断开）时立刻关闭事件生成器，使审计和上游连接及时收尾。"""
+
+    async def stream_response(self, send) -> None:
+        try:
+            await super().stream_response(send)
+        finally:
+            with anyio.CancelScope(shield=True):
+                await self.body_iterator.aclose()
+
+
+@router.post("/chat/stream")
+async def chat_stream(payload: AiChatPayload, request: Request):
+    """流式问答。校验、权限、检索都在流开始前完成，失败仍返回 JSON 信封；
+    没有来源（不调用模型）时也直接返回 JSON；只有要调用模型时才返回 text/event-stream。"""
+    plan = await run_in_threadpool(prepare_chat, request, payload)
+    if not plan.needs_model:
+        return ok(await run_in_threadpool(finish_chat, plan, None, {}))
+    return EventStreamResponse(
+        chat_events(request.app.state.llm, plan),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 def save_turn(sessions, payload: AiChatPayload, user_id, club_id, answer, references) -> str:
