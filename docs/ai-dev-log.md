@@ -320,4 +320,9 @@
   - 分支比 `origin/main` 多 57 个提交（含本条）；执行时 `origin/main` 没有新提交，合并前需再次 fetch。
   - 2026-12-06 用户在合并前手动备份了共享库，报告的备份文件为 `/mnt/data/group7/campus-club-backups/campus_club_20261206T054328832631Z.sql.gz.enc`。备份由用户在服务器上执行，Claude 未连接服务器，未核对文件是否存在，也未做 `restore-test`；共享开发库与课程网站使用同一个数据库（见 README），因此不需要手动迁移：推送到 `main` 后由课程服务器的部署脚本先创建加密备份，再用服务器上的迁移账号把共享库升级到 `0004`（5 张新表，不修改已有表）。迁移中断时发布会暂停，需维护者检查服务器上的 `~/campus-club-web/migration-in-progress`。组员在升级后拉取代码、重装依赖并重启后端即可。
   - 未 push、未 merge、未 rebase。
+- **发布与共享库升级（2026-12-06）**：
+  - 第一次推送（`e97c7e6`）的 CI 在后端 ruff 步骤失败（审计接口 `from`／`to` 参数的 B008；CI 非可编辑安装生成 `build/lib`，路径忽略规则不匹配），未发布，共享库未变。已在本机用 `build/lib` 副本复现，改为 `Annotated` 写法（`145369d`），后端 pytest 282 项通过。此前本机“ruff 通过”未覆盖 CI 的 `build/lib` 路径。
+  - 第二次推送（`404975c`）CI 的 test 与 publish 全部通过；线上 `version.json` 于约 14:22 变为 `404975c`。
+  - 用户在服务器执行 `counts`：新增 `ai_audit_logs`、`ai_conversations`、`ai_messages`、`kb_chunks`、`kb_documents` 五张表，记录均为 0；原有表记录数与 2026-11-18 升级记录一致（users 7、student_identities 10、clubs 8、activities 12、members 4、applications 5、registrations 1、notifications 15、venues 2），`venue_reservations` 由 0 变为 1（升级后使用产生，来源未核实）；`alembic_version` 有 1 行。`counts` 只统计行数，`alembic current` 是否为 `0004` 未直接核对，由迁移在发布前执行且发布已切换推断。
+  - 线上页面检查（登录、AI 页显示“AI 功能暂未启用”、知识库上传）尚未记录结果，待用户检查。
 - **待人工审核：权限相关代码**。范围：`backend/app/permissions.py`（`allowed_scope`、`chunk_filter`、`document_filter`、`document_list_filter`、`require_club`）、`backend/app/routes/ai.py`（检索与历史截断）、`backend/app/routes/kb.py`（上传、删除、列表）、`backend/app/serializers.py`（`public_references`）、`backend/tests/test_ai_permissions.py`。结论：审核通过
