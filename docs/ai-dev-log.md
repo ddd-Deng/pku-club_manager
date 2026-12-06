@@ -448,7 +448,7 @@
   2. 标题命中最多占 4 个片段，默认 `KB_TOP_K=3` 时会挤掉部分全文结果；是否把默认值提到 4？（我没改。）
   3. 追问拼接不判断上一轮是否有命中；若上一轮是“你好”之类，拼接无害但无益。是否需要只拼接“上一轮有来源”的问题？（我没做，保持简单。）
   4. 标题含泛词的部分不能靠公共子串命中（如“招新说明汇总”问“招新说明”仍可由规则 A 命中，但“招新说明汇总表”问“招新”不会）；泛词表是否要调整？
-- **待人工审核：权限相关代码**。范围：`backend/app/retrieval.py`（`title_chunks`、`title_match`、`retrieve`）、`backend/app/routes/ai.py`（`followup_query` 及其与 `usable_history` 的衔接）、`backend/tests/test_ai_title_retrieval.py`、`backend/tests/test_ai_followup.py`。结论：
+- **待人工审核：权限相关代码**。范围：`backend/app/retrieval.py`（`title_chunks`、`title_match`、`retrieve`）、`backend/app/routes/ai.py`（`followup_query` 及其与 `usable_history` 的衔接）、`backend/tests/test_ai_title_retrieval.py`、`backend/tests/test_ai_followup.py`。结论：审核通过
 
 ## 检索改进 · 2026-12-06 · 审核意见处理
 
@@ -480,7 +480,7 @@
   1. `tests/test_site_guide.py` 里要求出现“占位页面”的那一行断言与 `d8c64a9` 冲突，推送前须处理，否则 CI 失败：删掉该行，或改为“不得出现‘通知列表’‘标记已读’字样”。
   2. 泛词表里不含“章程”“须知”等常见词，它们仍是核心词。
   3. 两个字的核心词会让问题里含这两个字时就带出该文档（见“行为变化提示”）。若觉得过宽，可以把核心词的最小长度提到 3，但这样“招新”“例会”这类两字词就无法命中。
-- **待人工审核：权限相关代码**。范围：`backend/app/retrieval.py`（`title_terms`、`title_match`、`title_chunks`、`retrieve`）、`backend/app/routes/ai.py`（`usable_messages`、`previous_sourced_question`、`followup_query` 及它们在 `chat` 中的衔接）、`backend/tests/test_ai_title_retrieval.py`、`backend/tests/test_ai_followup.py`。结论：
+- **待人工审核：权限相关代码**。范围：`backend/app/retrieval.py`（`title_terms`、`title_match`、`title_chunks`、`retrieve`）、`backend/app/routes/ai.py`（`usable_messages`、`previous_sourced_question`、`followup_query` 及它们在 `chat` 中的衔接）、`backend/tests/test_ai_title_retrieval.py`、`backend/tests/test_ai_followup.py`。结论：审核通过
 
 ## 流式输出 · 2026-12-06 · 问答增加流式输出和进度提示
 
@@ -518,7 +518,7 @@
 - **过程中的失误**：①前端 `prettier --write "src/**"` 顺带改了 8 个我没动的视图文件，已用 `git checkout` 还原，只提交相关文件；②一次想读取前端 `.env.development` 的命令被拒绝执行，没有读取任何 `.env` 文件；③无头 Chrome 脚本第一版因选择器和未关闭浏览器而卡住或误报，均为脚本问题，修正后通过。
 - **未验证**：真实模型的流式（`finish_reason` 取值、`usage` 是否存在、响应延迟）；真实 uvicorn 下的客户端断开（只用直接驱动 ASGI 的两种规范版本测过）；ngrok 或其他代理是否缓冲事件流；`docs/ai-smoke-test.md` 6.6 的 F38–F47 待人工执行；共享库与页面。
 - **已知限制**（已写入 `docs/api.md` 7.10）：同时进行的流式连接数和每用户提问次数没有上限；上游已完整结束、正在保存时才断开的极短窗口内，回答可能已被保存，而前端已丢弃显示。
-- **待人工审核：权限相关代码**。范围：`backend/app/routes/ai.py` 的 `prepare_chat`、`finish_chat`、`ChatPlan`（从原 `chat` 搬出，逻辑未变）、`chat_stream`、`chat_events`；`backend/app/stream_text.py`；`backend/app/llm_client.py` 的 `stream`。审核要点：两个接口是否确实共用 `prepare_chat`（`test_both_endpoints_use_the_same_prepare_step`）、`/chat/stream` 是否没有另一条检索或权限路径、引用行是否不会进入增量、思考内容是否不会被读取或保存。结论：【待人工审核，由审核人填写】
+- **待人工审核：权限相关代码**。范围：`backend/app/routes/ai.py` 的 `prepare_chat`、`finish_chat`、`ChatPlan`（从原 `chat` 搬出，逻辑未变）、`chat_stream`、`chat_events`；`backend/app/stream_text.py`；`backend/app/llm_client.py` 的 `stream`。审核要点：两个接口是否确实共用 `prepare_chat`（`test_both_endpoints_use_the_same_prepare_step`）、`/chat/stream` 是否没有另一条检索或权限路径、引用行是否不会进入增量、思考内容是否不会被读取或保存。结论：审核通过
 - **需要决定**：
   1. 审计页是否要把错误码 499 显示成文字（目前直接显示数字）。
   2. 是否要给流式连接设每用户并发上限或每日提问上限（本次按决定不做）。
