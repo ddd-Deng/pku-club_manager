@@ -330,3 +330,10 @@ docker rm -f -v campus-club-ai-test
 - 结果：后端全量 `pytest` 在 Python 3.11 与 3.12 下各 **509 通过**（原 497 + 新增 12，既有测试没改）；`ruff check`、`ruff format --check` 通过，`build/lib` 副本上同样通过。前端 `lint`、`type-check` 退出码 0，`node --test` 四个文件共 **37 通过**。
 - 页面：无头 Chrome 脚本（mock 模式，脚本在会话临时目录，不是人工点检）2 项通过：问“学校有哪些社团”后出现“社团名单｜全部社团名单”标签，点击跳转 `/clubs`。
 - 过程中的发现：①前端 mock 测试在 `vm` 沙箱里比较数组会因原型不同误报，改按字符串比较；②真实模型是否按名单说全、是否遵守“不编造”未验证（F48–F51）。
+
+## 2026-12-06 · 服务器模型配置文件（AI 执行）
+
+- 环境：临时 mysql:8.4.11 容器（端口 3308，库 `campus_club_test`，随机密码仅经环境变量传递，测试后删除）；本机临时 Python 3.12 环境；未读取 `.env`，也没有连接任何真实服务器；假数据。
+- 新增：`backend/tests/test_server_web.py`（10：允许的名称与引号处理、`DATABASE_URL`／`TOKEN_SECRET`／`PATH` 不能由文件设置、组或其他人可读（4 种权限）被忽略、文件缺失或编码损坏、空文件、输出里不含密钥值、默认路径与白名单、应用顺序在数据库设置之后）。
+- 结果：后端全量 `pytest` 在 Python 3.11 与 3.12 下各 **519 通过**（原 509 + 新增 10）；`ruff check`、`ruff format --check` 对 `scripts/server_web.py` 与新测试通过。顺带发现 `scripts/dev.py` 有一处既有的导入排序提示（`ruff check ../scripts`），不是本次改动，也不在 CI 检查范围内，未处理。
+- 未验证：真实服务器上的行为（见 `docs/ai-dev-log.md`）。
