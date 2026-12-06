@@ -5,6 +5,12 @@ from sqlalchemy import or_, select
 
 from app.common import fail, ok, page_result, utcnow
 from app.models import Activity, Club, Member, Notification, Registration
+from app.platform_data import (
+    HIDDEN_STATUSES,
+    activity_status_filter,
+    live_activity,
+    upcoming_activity_filter,
+)
 from app.schemas import ActivityPatch, ActivityPayload, ActivityStatus
 from app.security import CurrentUser, Db, OptionalUser, StudentUser, managed_club
 from app.serializers import activity_data, registration_count, registration_data
@@ -13,7 +19,7 @@ router = APIRouter(prefix="/api/activities", tags=["活动"])
 
 
 def find_activity(db: Db, activity_id: str, lock: bool = False) -> Activity:
-    query = select(Activity).where(Activity.id == activity_id, Activity.deleted_at.is_(None))
+    query = select(Activity).where(Activity.id == activity_id, live_activity())
     row = db.scalar(query.with_for_update() if lock else query)
     if not row:
         fail(1404, "活动不存在")
@@ -38,8 +44,8 @@ def activities(
     page: int = Query(1, ge=1),
     pageSize: int = Query(10, ge=1, le=100),
 ):
-    query = select(Activity).where(Activity.deleted_at.is_(None))
-    if status in ("draft", "unpublished"):
+    query = select(Activity).where(live_activity())
+    if status in HIDDEN_STATUSES:
         if not user:
             fail(401, "请先登录", 401)
         if user.role not in ("clubAdmin", "admin"):
@@ -48,11 +54,7 @@ def activities(
             if clubId and clubId != user.club_id:
                 fail(403, "只能管理自己所属的社团", 403)
             query = query.where(Activity.club_id == user.club_id)
-    query = (
-        query.where(Activity.status == status)
-        if status
-        else query.where(Activity.status.in_(["published", "finished"]))
-    )
+    query = query.where(activity_status_filter(status))
     if clubId:
         query = query.where(Activity.club_id == clubId)
     if category and category != "全部类型":
@@ -87,11 +89,7 @@ def activities(
 def upcoming(db: Db, limit: int = Query(5, ge=1, le=100)):
     rows = db.scalars(
         select(Activity)
-        .where(
-            Activity.status == "published",
-            Activity.start_time >= utcnow(),
-            Activity.deleted_at.is_(None),
-        )
+        .where(upcoming_activity_filter(utcnow()))
         .order_by(Activity.start_time, Activity.id)
         .limit(limit)
     )
@@ -101,7 +99,7 @@ def upcoming(db: Db, limit: int = Query(5, ge=1, le=100)):
 @router.get("/{activity_id}")
 def activity_detail(activity_id: str, db: Db, user: OptionalUser):
     item = find_activity(db, activity_id)
-    if item.status in ("draft", "unpublished"):
+    if item.status in HIDDEN_STATUSES:
         if not user:
             fail(401, "请先登录", 401)
         managed_club(db, user, item.club_id)
