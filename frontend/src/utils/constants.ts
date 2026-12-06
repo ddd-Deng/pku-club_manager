@@ -83,3 +83,8 @@ export const AI_AUDIT_STATUS_LABELS: Record<AiAuditStatus, string> = {
   denied: '已拒绝',
   error: '异常'
 }
+
+/** 审计错误码里有固定含义的取值：499 是流式问答中途断开（docs/api.md 7.4.1），其余显示数字 */
+export const AI_AUDIT_ERROR_CODE_LABELS: Record<number, string> = {
+  499: '客户端中断'
+}
