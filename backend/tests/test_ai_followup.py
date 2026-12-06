@@ -1,5 +1,7 @@
 """追问拼接：短追问的检索词前拼上上一轮用户问题。假模型，数据均为虚构。"""
 
+from types import SimpleNamespace
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -7,7 +9,7 @@ from sqlalchemy import select
 from app.config import Settings
 from app.main import create_app
 from app.models import AiAuditLog, AiMessage, Member, User
-from app.routes.ai import FOLLOWUP_QUERY_LIMIT, followup_query
+from app.routes.ai import FOLLOWUP_QUERY_LIMIT, followup_query, previous_sourced_question
 from app.security import passwords
 from tests.conftest import headers
 from tests.fake_llm import FakeLLM
@@ -19,34 +21,51 @@ NO_HIT = "资料中没有相关信息"
 # ---- 纯函数（不需要数据库）----------------------------------------------
 
 
-def test_short_question_gets_the_latest_previous_user_question():
-    history = [
-        ("user", "旧问题甲"),
-        ("assistant", "回答"),
-        ("user", "例会几点"),
-        ("assistant", "回答"),
+def turn(question, refs):
+    """一问一答：助手消息的 refs 为送入过的来源。"""
+    return [
+        SimpleNamespace(role="user", content=question, refs=[]),
+        SimpleNamespace(role="assistant", content="回答", refs=refs),
     ]
-    assert followup_query("那地点呢", history, 15) == "例会几点 那地点呢"  # 只取最近一条
+
+
+SOURCE = [{"type": "document", "docId": "meet", "title": "meet.txt", "cited": True}]
+
+
+def test_previous_question_requires_a_sourced_previous_turn():
+    older = turn("旧问题甲", SOURCE)
+    assert (
+        previous_sourced_question([*older, *turn("例会几点", SOURCE)]) == "例会几点"
+    )  # 只看最近一轮
+    assert previous_sourced_question([*older, *turn("你好", [])]) is None  # 最近一轮没有来源
+    assert previous_sourced_question([]) is None
+    assert previous_sourced_question(turn("例会几点", SOURCE)[1:]) is None  # 残缺的历史
+    only_platform = [{"type": "activity", "id": "a-1", "title": "交流会", "cited": False}]
+    assert previous_sourced_question(turn("近期活动", only_platform)) == "近期活动"  # 来源数>0 即可
+
+
+def test_short_question_gets_the_previous_question():
+    assert followup_query("那地点呢", "例会几点", 15) == "例会几点 那地点呢"
 
 
 @pytest.mark.parametrize(
-    ("question", "history", "max_chars"),
+    ("question", "previous", "max_chars"),
     [
-        ("那地点呢", [], 15),  # 没有上一轮
-        ("那地点呢", [("assistant", "孤立的回答")], 15),
-        ("问" * 16, [("user", "例会几点"), ("assistant", "回答")], 15),  # 超过阈值
-        ("那地点呢", [("user", "例会几点"), ("assistant", "回答")], 0),  # 0 表示关闭
+        ("那地点呢", None, 15),  # 上一轮没有来源或没有上一轮
+        ("那地点呢", "", 15),
+        ("问" * 16, "例会几点", 15),  # 超过阈值
+        ("那地点呢", "例会几点", 0),  # 0 表示关闭
     ],
 )
-def test_no_concatenation(question, history, max_chars):
-    assert followup_query(question, history, max_chars) == question
+def test_no_concatenation(question, previous, max_chars):
+    assert followup_query(question, previous, max_chars) == question
 
 
 def test_threshold_is_inclusive_and_total_length_is_capped():
-    history = [("user", "前" * 300), ("assistant", "回答")]
-    assert followup_query("问" * 15, history, 15).endswith("问" * 15)
-    assert followup_query("问" * 16, history, 15) == "问" * 16
-    query = followup_query("那地点呢", history, 15)
+    previous = "前" * 300
+    assert followup_query("问" * 15, previous, 15).endswith("问" * 15)
+    assert followup_query("问" * 16, previous, 15) == "问" * 16
+    query = followup_query("那地点呢", previous, 15)
     assert len(query) == FOLLOWUP_QUERY_LIMIT == 200
     assert query == "前" * 195 + " 那地点呢"  # 截短的是上一轮问题，当前问题完整保留
 
@@ -150,13 +169,40 @@ def test_without_a_previous_turn_the_same_short_question_has_no_hit(client, llm,
 
 
 @mysql
-def test_no_hit_is_judged_after_concatenation_and_skips_the_model(client, llm, queries):
+def test_previous_turn_without_sources_is_not_concatenated(client, llm, queries):
     token = login(client, "2024001")
-    first = ask(client, token, "你好呀")  # 上一轮本身没有命中
-    assert llm.calls == []
+    first = ask(client, token, "你好呀")  # 上一轮没有任何来源
+    assert first["answer"] == NO_HIT and llm.calls == []
     second = ask(client, token, "那地点呢", conversationId=first["conversationId"])
-    assert queries["retrieve"][-1] == "你好呀 那地点呢"
+    assert queries["retrieve"][-1] == "那地点呢" and queries["collect"][-1] == "那地点呢"
     assert second["answer"] == NO_HIT and second["references"] == [] and llm.calls == []
+
+
+@mysql
+def test_previous_turn_answered_no_info_is_not_concatenated(library, queries):
+    """送入了资料但模型回答“没有相关信息”：这一轮没有保存来源，也不能代表追问的话题。"""
+    model = FakeLLM(NO_HIT)
+    with make_client(library, model) as client:
+        token = login(client, "2024001")
+        first = ask(client, token, "例会什么时候举行")
+        assert first["answer"] == NO_HIT and len(model.calls) == 1  # 模型被调用过
+        ask(client, token, "那地点呢", conversationId=first["conversationId"])
+        assert queries["retrieve"][-1] == "那地点呢"
+        assert len(model.calls) == 1  # 追问没有拼接，也就没有命中
+
+
+@mysql
+def test_previous_turn_with_sources_is_concatenated_and_nothing_is_added_to_history(
+    client, llm, queries
+):
+    token = login(client, "2024001")
+    first = ask(client, token, "例会什么时候举行")
+    assert first["references"]  # 上一轮有来源
+    ask(client, token, "那地点呢", conversationId=first["conversationId"])
+    assert queries["retrieve"][-1] == "例会什么时候举行 那地点呢"
+    # 送入模型的历史仍是原来的问答，没有拼接过的问题
+    roles_and_text = [(m["role"], m["content"]) for m in llm.calls[-1][1:-1]]
+    assert roles_and_text[0] == ("user", "例会什么时候举行")
 
 
 @mysql
