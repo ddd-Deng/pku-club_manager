@@ -52,6 +52,8 @@ function retrievable(user: MockUser, clubId: string): KbDocument[] {
 
 const ACTIVITY_WORDS = ['活动', '近期', '最近', '即将', '报名']
 const NOTICE_WORDS = ['公告', '通知']
+/** 网站使用说明：只有某一节自己的关键词才触发，“怎么”“如何”这类泛词不触发 */
+const GUIDE_WORDS = ['注册', '登录', '入社', '报名']
 
 /**
  * 平台数据来源：与真实后端一致，只取匿名可见的内容（已发布且未结束的活动、社团、公告），
@@ -91,7 +93,11 @@ function platformReferences(question: string, clubId: string): AiReference[] {
           clubId: item.clubId
         }))
     : []
-  return [...clubs, ...activities, ...notices]
+  const guide = has(GUIDE_WORDS)
+    ? [{ type: 'guide', id: 'guide-account', title: '注册与登录' } satisfies AiReference]
+    : []
+  // 网站说明排在最前，与后端的编号顺序一致
+  return [...guide, ...clubs, ...activities, ...notices]
 }
 
 function record(

@@ -130,4 +130,9 @@ test('references carry a type; platform sources are identical for every role and
   const documents = ask('2021002', '例会').filter((item) => item.type === 'document')
   assert.ok(documents.length > 0 && documents.every((item) => item.docId === item.id))
   assert.equal(platform(ask('2024001', '你好')).length, 0) // 数组来自 vm 沙箱，按长度比较
+  const guide = platform(ask('2024001', '怎么注册账号'))
+  assert.equal(guide.length, 1)
+  assert.equal(guide[0].type, 'guide')
+  assert.equal(guide[0].clubId, undefined)
+  assert.equal(platform(ask('2024001', '怎么使用')).length, 0) // 泛词单独出现不触发
 })

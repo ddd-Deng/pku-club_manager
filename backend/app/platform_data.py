@@ -5,7 +5,7 @@
 - 已软删除的活动对任何人都不存在。
 """
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, timezone
 
@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from app.common import plain_text
 from app.models import Activity, Club, Notice, Recruitment
 from app.serializers import club_data, registration_count
+from app.site_guide import GUIDE_CHARS, SECTION_IDS, match
 
 PUBLIC_STATUSES = ("published", "finished")
 HIDDEN_STATUSES = ("draft", "unpublished")
@@ -122,9 +123,7 @@ def _activity_source(db: Session, item: Activity, names: dict[str, str], now: da
     return Source("activity", item.id, plain_text(item.title), text, item.club_id)
 
 
-def collect(
-    db: Session, question: str, club_id: str | None, now: datetime, guide: Sequence[Source] = ()
-) -> list[Source]:
+def collect(db: Session, question: str, club_id: str | None, now: datetime) -> list[Source]:
     """按确定性的关键词规则取出与问题相关的平台数据；没有触发任何规则时返回空列表。
 
     club_id 只缩小范围。同一规则下，任何用户得到的结果相同。
@@ -148,7 +147,12 @@ def collect(
     # 问题点名了社团（或限定了 clubId）时，活动、公告、招新也只取这些社团的
     focus = [club.id for club in mentioned] or ([club_id] if club_id else [])
 
-    sources = [_club_source(db, club) for club in club_hits[:CLUB_LIMIT]]
+    # 网站使用说明排在最前：命中了具体小节的问题，其余来源超出总字数时先被丢弃；不受 clubId 影响
+    sources = [
+        Source("guide", section.id, section.title, clip(section.body, GUIDE_CHARS))
+        for section in match(question)
+    ]
+    sources += [_club_source(db, club) for club in club_hits[:CLUB_LIMIT]]
 
     titles = db.execute(select(Activity.id, Activity.title).where(public_activity_filter())).all()
     by_title = [row.id for row in titles if row.title and row.title in question]
@@ -202,7 +206,6 @@ def collect(
                 Source("recruitment", item.id, plain_text(item.title), text, item.club_id)
             )
 
-    sources += guide
     kept, total = [], 0
     for source in sources:
         total += len(source.title) + len(source.text)
@@ -222,7 +225,9 @@ def visible_refs(db: Session, refs: Iterable[dict]) -> set[tuple[str, str]]:
     for ref in refs:
         if "docId" not in ref:
             wanted.setdefault(ref.get("type", ""), set()).add(ref.get("id", ""))
-    alive: set[tuple[str, str]] = set()
+    alive: set[tuple[str, str]] = {
+        ("guide", item) for item in wanted.get("guide", set()) & SECTION_IDS
+    }
 
     def keep(kind: str, ids: Iterable[str]) -> None:
         alive.update((kind, item) for item in ids)

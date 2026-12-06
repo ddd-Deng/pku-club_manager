@@ -173,7 +173,7 @@ def chat(payload: AiChatPayload, request: Request):
     except BusinessError as error:  # 例如调用模型期间对话已被删除
         log("error", error_code=error.code, **usage)
         raise
-    log("ok" if chunks else "no_hit", conversation_id=conversation_id, **usage)
+    log("ok" if chunks or sources else "no_hit", conversation_id=conversation_id, **usage)
     return ok({"conversationId": conversation_id, "answer": answer, "references": references})
 
 

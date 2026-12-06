@@ -416,3 +416,62 @@ def test_history_is_cut_when_a_cited_club_no_longer_exists(client, llm, tokens, 
             ]
     data(ask(client, tokens["student"], "摄影社的公告", conversationId=conversation))
     assert [m["role"] for m in llm.calls[-1]] == ["system", "user"]
+
+
+def test_how_to_question_brings_the_guide_for_every_role(client, llm, tokens, world):
+    seen = {}
+    for role, token in tokens.items():
+        data(ask(client, token, "怎么注册账号"))
+        seen[role] = material(llm)
+    assert len(set(seen.values())) == 1
+    text = seen["student"]
+    assert text.startswith("[1] 类型：网站使用说明　标题：注册与登录\n注册需要填写学号")
+    assert "类型：社团" not in text and "类型：活动" not in text
+    assert {(ref["type"], ref["id"]) for ref in stored_refs(world)} == {("guide", "guide-account")}
+
+
+def test_guide_is_returned_as_a_reference_without_club_and_ignores_club_scope(client, llm, tokens):
+    llm.answer = "在注册页填写。\n引用:[1]"
+    result = data(ask(client, tokens["student"], "怎么注册账号", clubId="c-2"))
+    assert result["references"] == [{"type": "guide", "id": "guide-account", "title": "注册与登录"}]
+    assert "注册需要填写学号" in material(llm)  # clubId 只缩小社团数据，不影响说明
+
+
+def test_guide_comes_first_and_survives_the_character_budget(client, llm, tokens, monkeypatch):
+    data(ask(client, tokens["student"], "怎么加入社团"))
+    text = material(llm)
+    assert text.startswith("[1] 类型：网站使用说明　标题：申请加入社团")
+    assert "类型：社团　" in text  # “社团”一词仍会带入社团列表（规则本身如此）
+    monkeypatch.setattr(platform_data, "TOTAL_CHARS", 250)
+    data(ask(client, tokens["student"], "怎么加入社团"))
+    assert material(llm).startswith("[1] 类型：网站使用说明") and "类型：社团　" not in material(
+        llm
+    )
+
+
+def test_audit_counts_the_guide_but_records_no_ids_or_titles(client, llm, tokens, world):
+    data(ask(client, tokens["student"], "怎么修改密码"))
+    with world() as db:
+        log = db.scalars(select(AiAuditLog)).one()
+    assert (log.status, log.hit_count, log.ref_doc_ids) == ("ok", 1, [])
+    assert "密码" not in str(
+        [log.club_id, log.conversation_id, log.model, log.error_code, log.question_length]
+    )
+
+
+def test_history_with_a_guide_reference_stays_until_the_section_disappears(
+    client, llm, tokens, world
+):
+    llm.answer = "在注册页填写。\n引用:[1]"
+    first = data(ask(client, tokens["student"], "怎么注册账号"))
+    conversation = first["conversationId"]
+    data(ask(client, tokens["student"], "怎么修改密码", conversationId=conversation))
+    assert len(llm.calls[-1]) == 4  # 说明小节仍然存在，历史保留
+    with world.begin() as db:
+        for row in db.scalars(select(AiMessage)):
+            row.refs = [
+                {**ref, "id": "guide-removed"} if ref.get("type") == "guide" else ref
+                for ref in row.refs
+            ]
+    data(ask(client, tokens["student"], "怎么修改密码", conversationId=conversation))
+    assert [m["role"] for m in llm.calls[-1]] == ["system", "user"]  # 小节已不存在，历史截断
