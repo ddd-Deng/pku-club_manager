@@ -33,7 +33,9 @@ def knowledge_base_only(monkeypatch):
 
 
 def app_client(sessions, llm):
-    settings = Settings(_env_file=None, token_secret="test-secret-" * 4)
+    # 关闭追问拼接：本文件的多轮对话测试验证历史与权限，每一轮都应独立检索；
+    # 追问拼接由 test_ai_followup.py 覆盖
+    settings = Settings(_env_file=None, token_secret="test-secret-" * 4, kb_followup_max_chars=0)
     return TestClient(create_app(settings, sessions=sessions, run_jobs=False, llm=llm))
 
 

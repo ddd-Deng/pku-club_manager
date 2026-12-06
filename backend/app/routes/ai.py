@@ -22,6 +22,8 @@ from app.serializers import conversation_data, kb_document_data, message_data, p
 router = APIRouter(prefix="/api/ai", tags=["AI 问答"])
 
 HISTORY_MESSAGES = 10
+# 追问拼接后的检索词总长度上限
+FOLLOWUP_QUERY_LIMIT = 200
 TITLE_LENGTH = 30
 UNAVAILABLE = "AI 服务暂时不可用"
 NOT_ENABLED = "AI 功能暂未启用"
@@ -78,6 +80,23 @@ def usable_history(db: Session, scope: Scope, conversation_id: str) -> list[tupl
     return [(message.role, message.content) for message in messages[window_start:usable]]
 
 
+def followup_query(question: str, history: Sequence[tuple[str, str]], max_chars: int) -> str:
+    """检索用的查询词：短追问前面拼上上一轮的用户问题，使“那地点呢”能命中资料。
+
+    history 必须是服务端校验过的可用历史（usable_history 截断之后的部分），所以被截断的轮次
+    不会参与拼接；客户端无法传入历史。只取最近一条上一轮用户问题，总长度不超过
+    FOLLOWUP_QUERY_LIMIT（超出时截短上一轮问题，当前问题保持完整）。
+    只用于检索，不改变送入提示词的问题原文，也不改变保存的消息。
+    """
+    if len(question) > max_chars:
+        return question
+    previous = next((content for role, content in reversed(history) if role == "user"), "")
+    room = FOLLOWUP_QUERY_LIMIT - len(question) - 1
+    if not previous or room <= 0:
+        return question
+    return f"{previous[:room]} {question}"
+
+
 @router.post("/chat")
 def chat(payload: AiChatPayload, request: Request):
     sessions, llm = request.app.state.sessions, request.app.state.llm
@@ -110,13 +129,15 @@ def chat(payload: AiChatPayload, request: Request):
             )
             fail(5000, NOT_ENABLED, 503)
         scope = allowed_scope(db, user)
-        chunks = retrieve(db, scope, question, club_id, settings.kb_top_k, settings.kb_min_score)
-        now = utcnow()
-        # 平台数据不接收用户：任何角色得到的结果相同
-        sources = collect(db, question, club_id, now)
         history = (
             usable_history(db, scope, payload.conversation_id) if payload.conversation_id else []
         )
+        # 知识库检索与平台数据的触发规则都用拼接后的查询词：追问“那公告呢”同样依赖上一轮的主题
+        query = followup_query(question, history, settings.kb_followup_max_chars)
+        chunks = retrieve(db, scope, query, club_id, settings.kb_top_k, settings.kb_min_score)
+        now = utcnow()
+        # 平台数据不接收用户：任何角色得到的结果相同
+        sources = collect(db, query, club_id, now)
 
     entry = {
         "user_id": user_id,
