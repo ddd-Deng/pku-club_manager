@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 
 import StateBlock from '@/components/StateBlock.vue'
 import { useAiChatStore } from '@/stores/aiChat'
+import type { AiReference } from '@/types/ai'
+import { AI_REFERENCE_TAG_TYPES, referenceRoute, referenceText } from '@/utils/aiReference'
 import { AI_QUESTION_MAX_LENGTH } from '@/utils/constants'
 
 import AiConversationList from './AiConversationList.vue'
@@ -11,12 +14,18 @@ import AiConversationList from './AiConversationList.vue'
 const props = withDefaults(defineProps<{ compact?: boolean }>(), { compact: false })
 
 const chat = useAiChatStore()
+const router = useRouter()
 const showHistory = ref(false)
 const scroller = ref<HTMLElement>()
 
 const canSend = computed(
   () => Boolean(chat.draft.trim()) && !chat.sending && !chat.messagesLoading && !chat.messagesError
 )
+
+function openReference(reference: AiReference): void {
+  const target = referenceRoute(reference)
+  if (target) void router.push(target)
+}
 
 function onKeydown(event: Event): void {
   // 中文输入法选词时的回车不发送（Safari 此时 isComposing 可能为 false，但 keyCode 为 229）；
@@ -75,12 +84,15 @@ onMounted(() => {
               <span>引用来源：</span>
               <el-tag
                 v-for="reference in message.references"
-                :key="reference.docId"
+                :key="`${reference.type}:${reference.id}`"
+                :type="AI_REFERENCE_TAG_TYPES[reference.type]"
+                :class="{ 'ai-panel__reference--link': referenceRoute(reference) }"
                 size="small"
                 effect="plain"
                 disable-transitions
+                @click="openReference(reference)"
               >
-                {{ reference.title }}
+                {{ referenceText(reference) }}
               </el-tag>
             </div>
           </div>
@@ -205,6 +217,10 @@ onMounted(() => {
   align-items: center;
   font-size: 12px;
   color: var(--app-color-text-secondary);
+}
+
+.ai-panel__reference--link {
+  cursor: pointer;
 }
 
 .ai-panel__thinking {

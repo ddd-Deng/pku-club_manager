@@ -377,7 +377,9 @@ def test_references_contain_only_cited_documents_and_line_is_removed(cite):
     result, stored = cite("周三开会。\n引用:[{open}]")
     assert result["answer"] == stored["content"] == "周三开会。"
     assert doc_ids(result["references"]) == doc_ids(stored["references"]) == ["open"]
-    assert set(stored["references"][0]) == {"docId", "title"}
+    # 文档保留 docId，并带来源类型与通用的 id；不含内部字段 cited
+    assert set(stored["references"][0]) == {"type", "id", "docId", "title"}
+    assert stored["references"][0]["type"] == "document"
 
 
 def test_repeated_and_out_of_range_numbers(cite):

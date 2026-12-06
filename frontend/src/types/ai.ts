@@ -35,10 +35,19 @@ export interface AiChatPayload {
   conversationId?: string
 }
 
-/** 答案引用的知识库文档 */
+/** 答案引用的来源类型：知识库文档，或网站公开的平台数据 */
+export type AiReferenceType = 'document' | 'club' | 'activity' | 'notice' | 'recruitment' | 'guide'
+
+/** 答案引用的来源 */
 export interface AiReference {
-  docId: string
+  type: AiReferenceType
+  /** 文档为文档 id；平台来源为对应记录 id；网站说明为小节 id */
+  id: string
+  /** 仅 type 为 document 时存在，与 id 相同（保留的旧字段） */
+  docId?: string
   title: string
+  /** 社团、活动、公告、招新所属的社团 id，用于跳转 */
+  clubId?: string
 }
 
 export interface AiChatResult {
@@ -87,7 +96,9 @@ export interface AiAuditLog {
   action: AiAuditAction
   status: AiAuditStatus
   errorCode: number | null
+  /** 送入模型的来源总数（知识库片段 + 平台来源）；不含具体 id 与标题 */
   hitCount: number
+  /** 只含知识库文档 id，不含平台来源 */
   refDocIds: string[]
   questionLength: number
   model: string | null

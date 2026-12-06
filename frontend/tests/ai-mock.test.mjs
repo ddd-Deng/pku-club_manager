@@ -96,3 +96,38 @@ test('conversations belong to their creator and audit logs are admin only', () =
   assert.ok(call('GET', '/api/admin/ai/audit-logs', admin).total >= 1)
   assert.ok(!JSON.stringify(mockDb.aiAuditLogs).includes(question))
 })
+
+test('references carry a type; platform sources are identical for every role and hide non-public activities', () => {
+  const { call, login, mockDb } = setup()
+  const later = new Date(Date.now() + 3 * 86400000).toISOString()
+  const earlier = new Date(Date.now() - 86400000).toISOString()
+  const base = mockDb.activities[0]
+  mockDb.activities.push(
+    {
+      ...base,
+      id: 'a-draft',
+      title: '草稿活动',
+      status: 'draft',
+      startTime: later,
+      endTime: later
+    },
+    { ...base, id: 'a-old', title: '已结束活动', status: 'published', endTime: earlier }
+  )
+  const ask = (account, question) =>
+    call('POST', '/api/ai/chat', login(account), { question }).references
+  const platform = (references) => references.filter((item) => item.type !== 'document')
+
+  const student = platform(ask('2024001', '近期有什么活动'))
+  assert.ok(student.length > 0 && student.every((item) => item.type === 'activity'))
+  assert.deepEqual(platform(ask('admin', '近期有什么活动')), student)
+  assert.deepEqual(platform(ask('2021002', '近期有什么活动')), student)
+  assert.ok(!student.some((item) => ['a-draft', 'a-old'].includes(item.id)))
+
+  const clubs = platform(ask('2024001', '有哪些社团'))
+  assert.ok(
+    clubs.length > 0 && clubs.every((item) => item.type === 'club' && item.clubId === item.id)
+  )
+  const documents = ask('2021002', '例会').filter((item) => item.type === 'document')
+  assert.ok(documents.length > 0 && documents.every((item) => item.docId === item.id))
+  assert.equal(platform(ask('2024001', '你好')).length, 0) // 数组来自 vm 沙箱，按长度比较
+})

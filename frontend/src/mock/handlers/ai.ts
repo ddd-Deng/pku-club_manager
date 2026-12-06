@@ -50,6 +50,50 @@ function retrievable(user: MockUser, clubId: string): KbDocument[] {
   )
 }
 
+const ACTIVITY_WORDS = ['活动', '近期', '最近', '即将', '报名']
+const NOTICE_WORDS = ['公告', '通知']
+
+/**
+ * 平台数据来源：与真实后端一致，只取匿名可见的内容（已发布且未结束的活动、社团、公告），
+ * 与调用者无关；admin 和社长也没有额外内容。
+ */
+function platformReferences(question: string, clubId: string): AiReference[] {
+  const inScope = (id: string): boolean => !clubId || id === clubId
+  const has = (words: string[]): boolean => words.some((word) => question.includes(word))
+  const clubs = mockDb.clubs
+    .filter((club) => inScope(club.id) && (question.includes(club.name) || has(['社团'])))
+    .slice(0, 2)
+    .map((club): AiReference => ({ type: 'club', id: club.id, title: club.name, clubId: club.id }))
+  const activities = has(ACTIVITY_WORDS)
+    ? mockDb.activities
+        .filter(
+          (item) =>
+            item.status === 'published' &&
+            Date.parse(item.endTime) > Date.now() &&
+            inScope(item.clubId)
+        )
+        .slice(0, 2)
+        .map((item): AiReference => ({
+          type: 'activity',
+          id: item.id,
+          title: item.title,
+          clubId: item.clubId
+        }))
+    : []
+  const notices = has(NOTICE_WORDS)
+    ? mockDb.notices
+        .filter((item) => inScope(item.clubId))
+        .slice(0, 2)
+        .map((item): AiReference => ({
+          type: 'notice',
+          id: item.id,
+          title: item.title,
+          clubId: item.clubId
+        }))
+    : []
+  return [...clubs, ...activities, ...notices]
+}
+
 function record(
   user: MockUser,
   action: AiAuditAction,
@@ -182,9 +226,16 @@ mockRoute('POST', '/api/ai/chat', (ctx): AiChatResult => {
     throw new MockError(5000, 'AI 服务暂时不可用')
   }
 
-  const references: AiReference[] = retrievable(user, clubId)
-    .slice(0, 2)
-    .map((item) => ({ docId: item.id, title: item.title }))
+  const documents = retrievable(user, clubId).slice(0, 2)
+  const references: AiReference[] = [
+    ...documents.map((item): AiReference => ({
+      type: 'document',
+      id: item.id,
+      docId: item.id,
+      title: item.title
+    })),
+    ...platformReferences(question, clubId)
+  ]
   const answer = references.length
     ? '【mock 回答】这是演示用的固定回答，未解析任何文档内容。'
     : NO_HIT_ANSWER
@@ -221,7 +272,7 @@ mockRoute('POST', '/api/ai/chat', (ctx): AiChatResult => {
     conversationId: conversation.id,
     questionLength: question.length,
     hitCount: references.length,
-    refDocIds: references.map((item) => item.docId),
+    refDocIds: documents.map((item) => item.id),
     model: references.length ? 'mock-model' : null
   })
   return { conversationId: conversation.id, answer, references }

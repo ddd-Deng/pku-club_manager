@@ -27,6 +27,7 @@ const compiled = await build({
     export { chatErrorMessage } from './src/api/ai';
     export { ApiError } from './src/api/request';
     export { checkKbFile } from './src/utils/kbFile';
+    export { referenceRoute, referenceText } from './src/utils/aiReference';
     export { mockDb } from './src/mock/db';`,
     resolveDir: directory,
     loader: 'ts'
@@ -145,4 +146,25 @@ test('files are checked for type and size before uploading', async () => {
   for (const name of ['a.exe', 'a.doc', 'pdf', 'a.txt.zip']) {
     assert.match(checkKbFile({ name, size: 1 }), /仅支持/)
   }
+})
+
+test('reference tags show their type and only link to pages that exist', async () => {
+  const { referenceRoute, referenceText } = await setup()
+  const doc = { type: 'document', id: 'kb-1', docId: 'kb-1', title: '章程.pdf' }
+  const club = { type: 'club', id: 'c-1', title: '摄影社', clubId: 'c-1' }
+  const activity = { type: 'activity', id: 'a-1', title: '摄影大赛', clubId: 'c-1' }
+  const notice = { type: 'notice', id: 'n-1', title: '招新提醒', clubId: 'c-3' }
+  const recruitment = { type: 'recruitment', id: 'rc-1', title: '秋招', clubId: 'c-1' }
+  assert.equal(referenceText(doc), '文档｜章程.pdf')
+  assert.equal(referenceText(club), '社团｜摄影社')
+  assert.equal(referenceText(activity), '活动｜摄影大赛')
+  assert.equal(referenceText({ type: 'guide', id: 'g-1', title: '报名活动' }), '网站说明｜报名活动')
+  assert.deepEqual(referenceRoute(club), { name: 'club-detail', params: { id: 'c-1' } })
+  assert.deepEqual(referenceRoute(activity), { name: 'activity-detail', params: { id: 'a-1' } })
+  // 公告和招新没有独立页面，跳转所属社团
+  assert.deepEqual(referenceRoute(notice), { name: 'club-detail', params: { id: 'c-3' } })
+  assert.deepEqual(referenceRoute(recruitment), { name: 'club-detail', params: { id: 'c-1' } })
+  assert.equal(referenceRoute({ type: 'notice', id: 'n-2', title: '无社团' }), null)
+  assert.equal(referenceRoute(doc), null)
+  assert.equal(referenceRoute({ type: 'guide', id: 'g-1', title: '报名活动' }), null)
 })

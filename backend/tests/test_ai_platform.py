@@ -351,7 +351,19 @@ def test_documents_and_platform_sources_share_one_numbering(client, llm, tokens,
     result = data(ask(client, tokens["student"], "摄影采风日在哪里集合"))
     text = material(llm)
     assert text.startswith("[1] 标题：采风须知.txt") and "[3] 类型：活动　标题：摄影采风日" in text
-    assert [ref["docId"] for ref in result["references"]] == ["kb-1"]  # 本提交只对外返回文档
+    # 没有引用行时退回显示全部来源：文档带 docId，平台来源带类型、id 和所属社团
+    assert [(ref["type"], ref["id"]) for ref in result["references"]] == [
+        ("document", "kb-1"),
+        ("club", "c-1"),
+        ("activity", "t-up1"),
+    ]
+    assert result["references"][0]["docId"] == "kb-1"
+    assert result["references"][2] == {
+        "type": "activity",
+        "id": "t-up1",
+        "title": TITLES["up1"],
+        "clubId": "c-1",
+    }
     with world() as db:
         log = db.scalars(select(AiAuditLog)).one()
     assert (log.status, log.hit_count, log.ref_doc_ids) == (
@@ -369,6 +381,10 @@ def test_citation_numbers_cover_platform_sources(client, llm, tokens, world):
     assert result["answer"] == "摄影采风日在两天后。"
     refs = stored_refs(world)
     assert [ref["type"] for ref in refs][:2] == ["club", "activity"]
+    # 对外只返回被引用的来源，且不含内部字段 cited
+    assert result["references"] == [
+        {"type": "activity", "id": "t-up1", "title": TITLES["up1"], "clubId": "c-1"}
+    ]
     cited = {(ref["type"], ref["id"]) for ref in refs if ref["cited"]}
     assert cited == {("activity", "t-up1")}  # 编号 1 是社团；2 是进行中的展览；3 才是摄影采风日
     assert {ref["clubId"] for ref in refs} == {"c-1"}

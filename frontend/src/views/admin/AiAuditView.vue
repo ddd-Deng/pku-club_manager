@@ -165,7 +165,7 @@ onMounted(loadData)
         <el-table-column label="错误码" width="80">
           <template #default="{ row }">{{ orDash(row.errorCode) }}</template>
         </el-table-column>
-        <el-table-column prop="hitCount" label="命中数" width="75" />
+        <el-table-column prop="hitCount" label="送入来源数" width="100" />
         <el-table-column label="引用文档 ID" min-width="140" show-overflow-tooltip>
           <template #default="{ row }">{{ row.refDocIds.join('、') || '—' }}</template>
         </el-table-column>
