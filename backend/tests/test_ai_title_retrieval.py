@@ -247,3 +247,19 @@ def test_title_chunks_leave_room_for_fulltext_results(library):
         assert three[2].score != TITLE_SCORE  # 剩下的位置是全文结果
         two = retrieve(db, scope, query, top_k=2)
         assert (two[0].document_id, two[0].content) == ("best", "摄影采风须知第一段")
+
+
+def test_generic_words_split_titles_into_core_words(library):
+    """“招新”能命中“招新说明汇总表”；“社团”不命中“社团章程”；泛词本身不命中。"""
+    with library.begin() as db:
+        add_document(db, "sheet", "无关正文丁", title="09_公开_招新说明汇总表.xlsx")
+        add_document(db, "rules", "无关正文戊", title="10_公开_社团章程.pdf")
+        add_document(db, "intro", "无关正文己", title="11_公开_社团简介.docx")
+    assert docs(library, "u-student", "招新什么时候截止") == {"sheet"}
+    assert docs(library, "u-student", "汇总表里有什么") == {"sheet"}
+    assert docs(library, "u-student", "社团有哪些") == set()  # 只因“社团”不命中章程
+    assert docs(library, "u-student", "章程里怎么规定") == {"rules"}
+    assert docs(library, "u-student", "社团简介是什么") == set()  # 全是泛词
+    assert docs(library, "u-student", "有哪些资料、说明、通知和简介") == set()
+    # 学生看不到骨干级的“招新说明”，骨干能看到；两者都不受对方影响
+    assert docs(library, "u-officer", "招新什么时候截止", top_k=10) == {"sheet", "off"}

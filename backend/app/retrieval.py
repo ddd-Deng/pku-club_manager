@@ -22,12 +22,12 @@ TOP_K = 3
 # 设计：
 # 1. 权限先于匹配：先用 document_filter（SQL 层：未删除 + 可见级别 + clubId 只缩小）取出用户
 #    可访问文档的标题，再在这些标题里匹配；无权访问的文档标题不参与匹配，也不影响结果。
-# 2. 核心标题：去掉扩展名、开头“编号+分隔符”（如 02_）、文件名里的可见级别词，再按分隔符拆成
-#    词段（中文连续段或英数字连续段，版本号之类的后缀因此不影响匹配）。
-#    命中规则（任一词段满足即命中该文档）：
-#    A. 词段长度 ≥2、去掉泛词后仍 ≥2、不是纯数字，且完整出现在问题里；
-#    B. 词段与问题有 ≥3 个字符的公共子串（泛词先替换成占位符，因此泛词不能构成公共子串，
-#       纯数字也不算）。
+# 2. 核心词：去掉扩展名、开头“编号+分隔符”（如 02_）；文件名里的可见级别词和泛词都当作分隔符
+#    拆开（“招新说明汇总表”去掉“说明”得到“招新”“汇总表”），再按中文连续段／英数字连续段取词
+#    （版本号之类的后缀因此不影响匹配）。命中规则（任一核心词满足即命中该文档）：
+#    A. 核心词长度 ≥2、不是纯数字，且完整出现在问题里；
+#    B. 核心词与问题有 ≥3 个字符的公共子串（纯数字不算）。
+#    泛词本身永远不是核心词，所以“社团”不会命中“社团章程”，泛词也不会命中任何文档。
 # 3. 命中文档按（规则 A 优先、词段越长越前；规则 B 按公共 3 字片段数；同分新文档在前）排序，
 #    至多取 TITLE_DOCS 个文档、每个文档开头 TITLE_CHUNKS_PER_DOC 个片段，总数不超过 TOP_K-1
 #    （至少留一个位置给全文结果），最佳命中的文档优先。
@@ -39,11 +39,22 @@ TITLE_SCAN_LIMIT = 1000  # 参与标题匹配的文档数上限（按新到旧�
 TITLE_SCORE = 1_000_000.0
 MIN_TITLE_CHARS = 2
 MIN_COMMON_CHARS = 3
-# 泛词：任何社团的资料标题里都可能出现，不能作为命中依据
-GENERIC_WORDS = ("社团", "资料", "说明", "通知", "文档", "文件", "内容", "信息", "公告", "介绍")
+# 泛词：任何社团的资料标题里都可能出现，不能作为命中依据；标题里它们只起分隔作用
+GENERIC_WORDS = (
+    "社团",
+    "资料",
+    "说明",
+    "通知",
+    "文档",
+    "文件",
+    "内容",
+    "信息",
+    "公告",
+    "介绍",
+    "简介",
+)
 # 文件名里表示可见级别的词，与标题内容无关
 LEVEL_WORDS = ("公开", "会员", "成员", "骨干", "管理者")
-_PLACEHOLDER = "\0"
 _EXTENSION = re.compile(r"\.[A-Za-z0-9]{1,5}$")
 _NUMBER_PREFIX = re.compile(r"^\s*\d+[\s_\-.、)）]+")
 _TOKEN = re.compile(r"[\u4e00-\u9fff]+|[A-Za-z0-9]+")  # 中文连续段或英数字连续段
@@ -73,36 +84,26 @@ class Retriever(Protocol):
 
 
 def title_terms(title: str) -> list[str]:
-    """文件标题的核心词段：去掉扩展名、编号前缀和可见级别词，按分隔符拆开。"""
+    """文件标题的核心词：去掉扩展名和编号前缀，可见级别词与泛词当分隔符，再取连续段。"""
     name = _NUMBER_PREFIX.sub("", _EXTENSION.sub("", title.strip()))
-    for word in LEVEL_WORDS:
+    for word in (*LEVEL_WORDS, *GENERIC_WORDS):
         name = name.replace(word, " ")
     return [term for term in _TOKEN.findall(name) if len(term) >= MIN_TITLE_CHARS]
-
-
-def _mask(text: str) -> str:
-    for word in GENERIC_WORDS:
-        text = text.replace(word, _PLACEHOLDER)
-    return text
 
 
 def title_match(title: str, question: str) -> tuple[int, int] | None:
     """标题与问题的匹配强度，越大越相关；没有命中返回 None。
 
-    规则 A（完整词段出现）排在规则 B（公共 3 字片段）之前。
+    规则 A（核心词完整出现）排在规则 B（公共 3 字片段）之前。
     """
     text = question.casefold()
-    masked_question = _mask(text)
     best_a, grams = 0, set()
-    for term in title_terms(title):
-        term = term.casefold()
-        masked = _mask(term)
-        meaningful = len(masked.replace(_PLACEHOLDER, "")) >= MIN_TITLE_CHARS
-        if meaningful and not term.isdigit() and term in text:
+    for term in (term.casefold() for term in title_terms(title)):
+        if not term.isdigit() and term in text:
             best_a = max(best_a, len(term))
-        for start in range(len(masked) - MIN_COMMON_CHARS + 1):
-            gram = masked[start : start + MIN_COMMON_CHARS]
-            if _PLACEHOLDER not in gram and not gram.isdigit() and gram in masked_question:
+        for start in range(len(term) - MIN_COMMON_CHARS + 1):
+            gram = term[start : start + MIN_COMMON_CHARS]
+            if not gram.isdigit() and gram in text:
                 grams.add(gram)
     if best_a:
         return 2, best_a
