@@ -16,6 +16,48 @@ from urllib.request import urlopen
 ROOT = Path.home() / "campus-club-web"
 PID_FILE = ROOT / "run.json"
 PORT = 18087
+# Optional private file with the AI model settings (NAME=VALUE per line, mode 600).
+# It lives only on the server, so a restart by the deploy job keeps the key.
+LLM_ENV_FILE = ROOT / "llm.env"
+LLM_ENV_NAMES = frozenset(
+    {
+        "LLM_API_KEY",
+        "LLM_BASE_URL",
+        "LLM_MODEL",
+        "LLM_REASONING_EFFORT",
+        "LLM_MAX_TOKENS",
+        "LLM_TIMEOUT_SECONDS",
+        "LLM_STREAM_MAX_SECONDS",
+    }
+)
+
+
+def load_llm_env(path=None):
+    """Read the allowed LLM_* settings; never raises and never prints a value.
+
+    A missing file means the AI feature stays disabled. A file readable by group or others
+    is ignored (the key must not be shared), and unknown names are skipped, so this file
+    cannot change DATABASE_URL, TOKEN_SECRET or anything else.
+    """
+    path = LLM_ENV_FILE if path is None else Path(path)
+    try:
+        if path.stat().st_mode & 0o077:
+            print(f"Ignoring {path.name}: permissions must be 600", flush=True)
+            return {}
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        return {}
+    except (OSError, UnicodeDecodeError):
+        print(f"Ignoring {path.name}: cannot be read", flush=True)
+        return {}
+    values = {}
+    for line in lines:
+        name, separator, value = line.strip().partition("=")
+        name = name.strip()
+        if separator and name in LLM_ENV_NAMES:
+            values[name] = value.strip().strip("\"'")
+    print("Loaded AI settings: " + (", ".join(sorted(values)) or "none"), flush=True)
+    return values
 
 
 def identity(pid):
@@ -66,6 +108,7 @@ def run():
         )
         env = dict(os.environ)
         env.update(DATABASE_URL=database_url, TOKEN_SECRET=token_file.read_text().strip())
+        env.update(load_llm_env())  # after the two above; only LLM_* names are accepted
         record = {"pid": os.getpid(), "started": identity(os.getpid()), "port": PORT}
         PID_FILE.write_text(json.dumps(record))
         stopping = False
