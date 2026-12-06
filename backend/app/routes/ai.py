@@ -14,7 +14,7 @@ from app.models import AiConversation, AiMessage, KbDocument
 from app.permissions import Scope, allowed_scope, document_filter, require_club
 from app.platform_data import collect, visible_refs
 from app.prompts import NO_HIT_ANSWER, build_messages, is_no_hit_answer, split_citation
-from app.retrieval import search, search_documents
+from app.retrieval import retrieve, search_documents
 from app.schemas import AiChatPayload
 from app.security import CurrentUser, Db, authenticate
 from app.serializers import conversation_data, kb_document_data, message_data, public_references
@@ -110,7 +110,7 @@ def chat(payload: AiChatPayload, request: Request):
             )
             fail(5000, NOT_ENABLED, 503)
         scope = allowed_scope(db, user)
-        chunks = search(db, scope, question, club_id, settings.kb_top_k, settings.kb_min_score)
+        chunks = retrieve(db, scope, question, club_id, settings.kb_top_k, settings.kb_min_score)
         now = utcnow()
         # 平台数据不接收用户：任何角色得到的结果相同
         sources = collect(db, question, club_id, now)
