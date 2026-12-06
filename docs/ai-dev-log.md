@@ -318,6 +318,6 @@
 - **合并前须知**：
   - 迁移 `0004_ai_knowledge` 新建 5 张表；合并到 main 会触发 CI 发布，课程服务器会迁移共享库。按 `CLAUDE.md`，共享库升级应由维护者先备份再用迁移账号执行。
   - 分支比 `origin/main` 多 57 个提交（含本条）；执行时 `origin/main` 没有新提交，合并前需再次 fetch。
-  - 2026-12-06 用户在合并前手动备份了共享库，报告的备份文件为 `/mnt/data/group7/campus-club-backups/campus_club_20261206T054328832631Z.sql.gz.enc`。备份由用户在服务器上执行，Claude 未连接服务器，未核对文件是否存在，也未做 `restore-test`；迁移账号升级尚未执行，由维护者在合并前决定是手动升级还是交给部署脚本。
+  - 2026-12-06 用户在合并前手动备份了共享库，报告的备份文件为 `/mnt/data/group7/campus-club-backups/campus_club_20261206T054328832631Z.sql.gz.enc`。备份由用户在服务器上执行，Claude 未连接服务器，未核对文件是否存在，也未做 `restore-test`；共享开发库与课程网站使用同一个数据库（见 README），因此不需要手动迁移：推送到 `main` 后由课程服务器的部署脚本先创建加密备份，再用服务器上的迁移账号把共享库升级到 `0004`（5 张新表，不修改已有表）。迁移中断时发布会暂停，需维护者检查服务器上的 `~/campus-club-web/migration-in-progress`。组员在升级后拉取代码、重装依赖并重启后端即可。
   - 未 push、未 merge、未 rebase。
 - **待人工审核：权限相关代码**。范围：`backend/app/permissions.py`（`allowed_scope`、`chunk_filter`、`document_filter`、`document_list_filter`、`require_club`）、`backend/app/routes/ai.py`（检索与历史截断）、`backend/app/routes/kb.py`（上传、删除、列表）、`backend/app/serializers.py`（`public_references`）、`backend/tests/test_ai_permissions.py`。结论：审核通过
