@@ -141,7 +141,7 @@ def test_title_hits_are_limited_ranked_first_and_deduplicated(library):
         keys = [(chunk.document_id, chunk.content) for chunk in found]
         assert len(keys) == len(set(keys))  # 与全文结果去重
         assert len(retrieve(db, scope, "摄影采风", top_k=3)) == 3  # 总数仍受 top_k 限制
-        assert retrieve(db, scope, "摄影采风", top_k=1)[0].score == TITLE_SCORE
+        assert all(c.score != TITLE_SCORE for c in retrieve(db, scope, "摄影采风", top_k=1))
 
 
 def test_title_hits_ignore_min_score_but_fulltext_hits_do_not(library):
@@ -222,3 +222,28 @@ def test_audit_counts_title_hits_without_titles(client, library, llm):
         log = db.scalars(select(AiAuditLog)).one()
     assert (log.status, log.hit_count, log.ref_doc_ids) == ("ok", 1, ["pub"])
     assert "例会通知" not in str([log.club_id, log.model, log.conversation_id])
+
+
+def test_title_chunks_leave_room_for_fulltext_results(library):
+    """标题片段至多 top_k-1 个，且最佳命中的文档优先取它开头的 2 个片段。"""
+    with library.begin() as db:
+        add_document(db, "best", "摄影采风须知第一段", title="20_公开_摄影采风须知.txt")
+        add_chunks(db, "best", "c-1", "public", ["须知第二段", "须知第三段"])
+        add_document(db, "near", "摄影采风日程第一段", title="21_公开_摄影采风日程.txt")
+        add_chunks(db, "near", "c-1", "public", ["日程第二段"])
+        add_document(db, "text", "无关标题的正文提到摄影采风须知", title="22_公开_其他.txt")
+    with library() as db:
+        scope = allowed_scope(db, db.get(User, "u-student"))
+        query = "摄影采风须知是什么"  # best 完整命中（规则 A），near 只有公共子串（规则 B）
+        for top_k, titled in ((3, 2), (2, 1), (1, 0), (5, 4)):
+            found = retrieve(db, scope, query, top_k=top_k)
+            assert sum(c.score == TITLE_SCORE for c in found) == titled, top_k
+            assert len(found) <= top_k
+        three = retrieve(db, scope, query, top_k=3)
+        assert [(c.document_id, c.content) for c in three[:2]] == [
+            ("best", "摄影采风须知第一段"),
+            ("best", "须知第二段"),
+        ]  # 最佳命中文档的前 2 个片段
+        assert three[2].score != TITLE_SCORE  # 剩下的位置是全文结果
+        two = retrieve(db, scope, query, top_k=2)
+        assert (two[0].document_id, two[0].content) == ("best", "摄影采风须知第一段")

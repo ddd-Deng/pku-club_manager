@@ -29,7 +29,8 @@ TOP_K = 3
 #    B. 词段与问题有 ≥3 个字符的公共子串（泛词先替换成占位符，因此泛词不能构成公共子串，
 #       纯数字也不算）。
 # 3. 命中文档按（规则 A 优先、词段越长越前；规则 B 按公共 3 字片段数；同分新文档在前）排序，
-#    至多取 TITLE_DOCS 个文档、每个文档开头 TITLE_CHUNKS_PER_DOC 个片段。
+#    至多取 TITLE_DOCS 个文档、每个文档开头 TITLE_CHUNKS_PER_DOC 个片段，总数不超过 TOP_K-1
+#    （至少留一个位置给全文结果），最佳命中的文档优先。
 # 4. 标题命中的片段相关度记为 TITLE_SCORE：它不来自全文检索，不与全文相关度比较，也不受
 #    KB_MIN_SCORE 限制，固定排在全文结果前面。
 TITLE_DOCS = 2
@@ -109,9 +110,18 @@ def title_match(title: str, question: str) -> tuple[int, int] | None:
 
 
 def title_chunks(
-    db: Session, user_scope: Scope, query: str, club_id: str | None = None
+    db: Session,
+    user_scope: Scope,
+    query: str,
+    club_id: str | None = None,
+    limit: int = TITLE_DOCS * TITLE_CHUNKS_PER_DOC,
 ) -> list[Chunk]:
-    """标题命中文档的开头片段。权限在 SQL 层先过滤，无权访问的标题不参与匹配。"""
+    """标题命中文档的开头片段，至多 limit 个。权限在 SQL 层先过滤，无权访问的标题不参与匹配。
+
+    最佳命中的文档优先，取它开头的 TITLE_CHUNKS_PER_DOC 个片段；名额有剩余才取下一个文档。
+    """
+    if limit <= 0:
+        return []
     visible = db.execute(
         select(KbDocument.id, KbDocument.title)
         .where(document_filter(user_scope, club_id))
@@ -126,11 +136,14 @@ def title_chunks(
     ranked.sort(reverse=True)
     chunks: list[Chunk] = []
     for _, _, document_id in ranked[:TITLE_DOCS]:
+        room = min(TITLE_CHUNKS_PER_DOC, limit - len(chunks))
+        if room <= 0:
+            break
         rows = db.execute(
             _allowed_chunks(literal(TITLE_SCORE).label("score"), user_scope, club_id)
             .where(KbChunk.document_id == document_id)
             .order_by(KbChunk.chunk_index)
-            .limit(TITLE_CHUNKS_PER_DOC)
+            .limit(room)
         ).all()
         chunks += [Chunk(*row[:4], score=float(row[4])) for row in rows]
     return chunks
@@ -211,11 +224,14 @@ def retrieve(
     top_k: int = TOP_K,
     min_score: float = 0,
 ) -> list[Chunk]:
-    """问答使用的检索：标题命中的片段在前，其后是全文检索结果；去重后总数不超过 top_k。"""
+    """问答使用的检索：标题命中的片段在前，其后是全文检索结果；去重后总数不超过 top_k。
+
+    标题命中的片段至多 top_k-1 个，保证至少有一个位置留给全文结果（top_k 为 1 时不取标题片段）。
+    """
     merged: list[Chunk] = []
     seen: set[tuple[str, str]] = set()
     found = search(db, user_scope, query, club_id, top_k, min_score)
-    for chunk in [*title_chunks(db, user_scope, query, club_id), *found]:
+    for chunk in [*title_chunks(db, user_scope, query, club_id, top_k - 1), *found]:
         key = (chunk.document_id, chunk.content)
         if key not in seen:
             seen.add(key)
