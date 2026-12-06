@@ -7,7 +7,9 @@ from datetime import datetime
 from app.platform_data import TYPE_LABELS, Source, beijing
 from app.retrieval import Chunk
 
-NO_HIT_ANSWER = "资料中没有相关信息"
+NO_HIT_ANSWER = "抱歉，在你有权查看的资料里没有找到相关内容。可以换个问法，或直接向社团负责人询问。"
+# 旧版固定语句：模型仍可能照旧输出，两种都按“没有相关信息”处理
+LEGACY_NO_HIT_ANSWER = "资料中没有相关信息"
 
 SYSTEM_PROMPT = f"""你是校园社团知识库的问答助手。必须遵守以下规则：
 1. 只依据【资料】回答，不使用资料之外的知识，不编造。
@@ -99,4 +101,5 @@ def split_citation(answer: str, count: int) -> tuple[str, list[int]]:
 
 
 def is_no_hit_answer(answer: str) -> bool:
-    return answer.strip().rstrip("。.") == NO_HIT_ANSWER
+    text = answer.strip().rstrip("。.")
+    return text in (NO_HIT_ANSWER.rstrip("。"), LEGACY_NO_HIT_ANSWER)

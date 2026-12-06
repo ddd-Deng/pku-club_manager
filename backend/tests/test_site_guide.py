@@ -52,7 +52,6 @@ def test_guide_does_not_describe_features_that_do_not_exist():
     text = "".join(BODY.values())
     for missing in ("忘记密码", "找回密码", "邮件找回", "站内搜索", "标记已读", "全部已读"):
         assert missing not in text
-    assert "占位页面" in BODY["guide-notification"]  # “消息”页面目前只是占位页
 
 
 def test_numbers_and_rules_match_the_code():

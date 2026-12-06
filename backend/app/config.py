@@ -25,6 +25,8 @@ class Settings(BaseSettings):
     kb_min_score: float = Field(default=0, ge=0)
     # 问答时送入提示词的片段数
     kb_top_k: int = Field(default=3, ge=1, le=20)
+    # 追问拼接：当前问题不超过该字数时，检索词前面拼上上一轮的用户问题；0 表示不拼接
+    kb_followup_max_chars: int = Field(default=15, ge=0, le=100)
     # pdf 页数上限：解析后文字上限为 100 万字符，按每页约 2000 字即约 500 页
     kb_pdf_max_pages: int = Field(default=500, ge=1)
     # pdf 解析时间上限：须明显短于前端上传超时（60 秒），为传输和入库留出余量

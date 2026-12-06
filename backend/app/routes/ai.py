@@ -14,7 +14,7 @@ from app.models import AiConversation, AiMessage, KbDocument
 from app.permissions import Scope, allowed_scope, document_filter, require_club
 from app.platform_data import collect, visible_refs
 from app.prompts import NO_HIT_ANSWER, build_messages, is_no_hit_answer, split_citation
-from app.retrieval import search, search_documents
+from app.retrieval import retrieve, search_documents
 from app.schemas import AiChatPayload
 from app.security import CurrentUser, Db, authenticate
 from app.serializers import conversation_data, kb_document_data, message_data, public_references
@@ -22,6 +22,8 @@ from app.serializers import conversation_data, kb_document_data, message_data, p
 router = APIRouter(prefix="/api/ai", tags=["AI 问答"])
 
 HISTORY_MESSAGES = 10
+# 追问拼接后的检索词总长度上限
+FOLLOWUP_QUERY_LIMIT = 200
 TITLE_LENGTH = 30
 UNAVAILABLE = "AI 服务暂时不可用"
 NOT_ENABLED = "AI 功能暂未启用"
@@ -48,7 +50,7 @@ def messages_of(db: Session, conversation_id: str) -> Sequence[AiMessage]:
     ).all()
 
 
-def usable_history(db: Session, scope: Scope, conversation_id: str) -> list[tuple[str, str]]:
+def usable_messages(db: Session, scope: Scope, conversation_id: str) -> Sequence[AiMessage]:
     """最近 10 条消息中，位于第一个失效轮次之前的部分。
 
     当时送入过模型的文档（无论回答是否标注引用）有任一当前无权访问或已删除，
@@ -75,7 +77,35 @@ def usable_history(db: Session, scope: Scope, conversation_id: str) -> list[tupl
             break
         usable += 2
     window_start = max(len(messages) - HISTORY_MESSAGES, 0)
-    return [(message.role, message.content) for message in messages[window_start:usable]]
+    return messages[window_start:usable]
+
+
+def previous_sourced_question(messages: Sequence[AiMessage]) -> str | None:
+    """上一轮（最后一问一答）的用户问题；上一轮的助手消息没有来源时返回 None。
+
+    messages 必须是 usable_messages 截断之后的部分。助手消息的 refs 为空表示那一轮没有送入
+    任何来源，或模型回答了“资料中没有相关信息”，这样的问题不能代表当前追问的话题。
+    """
+    if len(messages) < 2:
+        return None
+    question, answer = messages[-2], messages[-1]
+    if question.role != "user" or answer.role != "assistant" or not answer.refs:
+        return None
+    return question.content
+
+
+def followup_query(question: str, previous: str | None, max_chars: int) -> str:
+    """检索用的查询词：短追问前面拼上上一轮的用户问题，使“那地点呢”能命中资料。
+
+    previous 来自 previous_sourced_question：服务端保存的、历史截断之后仍可用、且上一轮有来源
+    的最近一条用户问题，所以被截断的轮次不会参与拼接；客户端无法传入历史。总长度不超过
+    FOLLOWUP_QUERY_LIMIT（超出时截短上一轮问题，当前问题保持完整）。
+    只用于检索，不改变送入提示词的问题原文，也不改变保存的消息。
+    """
+    if not previous or len(question) > max_chars:
+        return question
+    room = FOLLOWUP_QUERY_LIMIT - len(question) - 1
+    return f"{previous[:room]} {question}" if room > 0 else question
 
 
 @router.post("/chat")
@@ -110,13 +140,19 @@ def chat(payload: AiChatPayload, request: Request):
             )
             fail(5000, NOT_ENABLED, 503)
         scope = allowed_scope(db, user)
-        chunks = search(db, scope, question, club_id, settings.kb_top_k, settings.kb_min_score)
+        usable = (
+            usable_messages(db, scope, payload.conversation_id) if payload.conversation_id else []
+        )
+        history = [(message.role, message.content) for message in usable]
+        # 知识库检索与平台数据的触发规则都用拼接后的查询词：追问“那公告呢”同样依赖上一轮的主题；
+        # 上一轮没有来源时不拼接
+        query = followup_query(
+            question, previous_sourced_question(usable), settings.kb_followup_max_chars
+        )
+        chunks = retrieve(db, scope, query, club_id, settings.kb_top_k, settings.kb_min_score)
         now = utcnow()
         # 平台数据不接收用户：任何角色得到的结果相同
-        sources = collect(db, question, club_id, now)
-        history = (
-            usable_history(db, scope, payload.conversation_id) if payload.conversation_id else []
-        )
+        sources = collect(db, query, club_id, now)
 
     entry = {
         "user_id": user_id,

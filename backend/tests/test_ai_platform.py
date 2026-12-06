@@ -34,7 +34,7 @@ from tests.kb_data import add_document
 pytestmark = pytest.mark.mysql
 
 NOW = datetime(2026, 12, 10, 4, 0)
-NO_HIT = "资料中没有相关信息"
+NO_HIT = "抱歉，在你有权查看的资料里没有找到相关内容。可以换个问法，或直接向社团负责人询问。"
 TITLES = {
     "up1": "摄影采风日",
     "up2": "夜拍工作坊",
