@@ -16,7 +16,7 @@ from tests.kb_data import add_document, add_user
 
 pytestmark = pytest.mark.mysql
 
-NO_HIT = "资料中没有相关信息"
+NO_HIT = "抱歉，在你有权查看的资料里没有找到相关内容。可以换个问法，或直接向社团负责人询问。"
 
 
 def add_chunks(db, doc_id, club_id, visibility, texts):

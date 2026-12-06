@@ -123,6 +123,8 @@ def test_prompt_keeps_material_out_of_the_system_message():
 
 def test_no_hit_answer_detection():
     assert is_no_hit_answer(" 资料中没有相关信息。")
+    assert is_no_hit_answer(NO_HIT_ANSWER)
+    assert is_no_hit_answer(NO_HIT_ANSWER.rstrip("。"))
     assert not is_no_hit_answer("资料中没有相关信息，但可以猜测")
 
 

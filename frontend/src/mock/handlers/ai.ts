@@ -26,7 +26,7 @@ const LEVELS: Record<KbVisibility, number> = { public: 1, member: 2, officer: 3,
 const MEMBER_LEVELS = { member: 2, officer: 3, owner: 4 } as const
 const EXTENSIONS = ['.pdf', '.docx', '.md', '.txt']
 const MAX_FILE_SIZE = 10 * 1024 * 1024
-const NO_HIT_ANSWER = '资料中没有相关信息'
+const NO_HIT_ANSWER = '抱歉，在你有权查看的资料里没有找到相关内容。可以换个问法，或直接向社团负责人询问。'
 /** mock 专用：问题中含该词时模拟模型服务异常，便于手工检查失败提示 */
 const FAILURE_KEYWORD = '模拟故障'
 
