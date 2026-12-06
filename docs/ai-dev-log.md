@@ -290,3 +290,33 @@
 - **已知限制**：模型是否遵守引用与纯文本格式未用真实模型验证；不遵守时会列出全部检索结果、或在正文中留下引用文字。历史截断可能因界面上未显示的文档触发。`KB_MIN_SCORE` 仍为 0，需用脚本按实际资料确定。分数随知识库内容变化。
 - **未处理**：此前提出的“文件查看与下载”方案（D1–D8）尚未得到确认，未实施。
 - **待人工审核**：以上四个提交，其中权限相关为 `a1da08f`。结论：审核通过
+
+## 阶段 4 · 2026-12-06 · 最终验证与合并前说明
+
+- **任务（原话摘要）**：阶段 4：“全部测试、lint、type-check，并更新 `docs/ai-workflow-frontend.md`、`CLAUDE.md` 中与 AI 相关的说明”；合并到 main 之前写明“待人工审核：权限相关代码”，由用户组织人工审查，不自行合并。
+- **说明文档**：`CLAUDE.md`、`frontend/README.md`、`backend/README.md`、`docs/ai-workflow-frontend.md` 等已在 `cd2432f` 更新，之后的提交又补充了部分内容（`38f129f` 等）。本阶段未再改动。
+- **本次实际运行的验证**（在 `82bb54b` 之上，工作区无未提交改动）：
+
+  | 命令 | 结果 |
+  |---|---|
+  | `npm run lint`（frontend） | 零报错 |
+  | `npm run type-check` | 零报错 |
+  | `npm run build` | 通过（有 chunk 体积提示，非错误） |
+  | `npm run test:admin-mock` / `test:ai-mock` / `test:ai-ui` | 4／3／6 项全部通过 |
+  | `ruff check .`（backend） | 通过 |
+  | `pytest`（临时 mysql:8.4.11，端口 3308，库 `campus_club_test`） | 282 项通过，1 条 httpx 弃用警告 |
+
+  测试容器用完已删除；用户的冒烟容器（3307）未触碰；未读取 `.env`。
+- **本次未重做**：`npm run dev` 启动检查与页面手工点检未重跑，页面点检以用户填写的 `docs/ai-smoke-test.md` F1–F28（均为“通过”）为准；真实模型问答由用户在本机验证。
+- **未完成或未确认**：
+  - 经 ngrok 上传（`docs/ai-smoke-test.md` 第 24–27 步）无结果，反向代理是否保留 `Content-Length` 未确认。
+  - `KB_MIN_SCORE` 仍为默认 0，未按实际资料确定。
+  - 每用户每日提问上限未实现（用户要求启用 AI 前必须先做）；线上未配置 `LLM_*`，问答显示“AI 功能暂未启用”。
+  - 系统管理员删除权限（保持／仅删除／仅查看）与文件查看下载功能（D1–D8）等待用户决定，未实施。
+  - 管理者查看审计、审计保留期、反向代理由谁配置：待确认。
+  - CI 未运行 `test:ai-mock`、`test:ai-ui`。
+- **合并前须知**：
+  - 迁移 `0004_ai_knowledge` 新建 5 张表；合并到 main 会触发 CI 发布，课程服务器会迁移共享库。按 `CLAUDE.md`，共享库升级应由维护者先备份再用迁移账号执行。
+  - 分支比 `origin/main` 多 57 个提交（含本条）；执行时 `origin/main` 没有新提交，合并前需再次 fetch。
+  - 未 push、未 merge、未 rebase。
+- **待人工审核：权限相关代码**。范围：`backend/app/permissions.py`（`allowed_scope`、`chunk_filter`、`document_filter`、`document_list_filter`、`require_club`）、`backend/app/routes/ai.py`（检索与历史截断）、`backend/app/routes/kb.py`（上传、删除、列表）、`backend/app/serializers.py`（`public_references`）、`backend/tests/test_ai_permissions.py`。结论：
