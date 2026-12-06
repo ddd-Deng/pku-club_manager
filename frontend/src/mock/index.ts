@@ -1,7 +1,14 @@
 import type { ApiResponse } from '@/types/common'
 import { getToken } from '@/utils/storage'
 
-import { findRoute, MockError, ok, type MockContext, type MockRequest } from './registry'
+import {
+  findRoute,
+  isMockStreamPlan,
+  MockError,
+  ok,
+  type MockContext,
+  type MockRequest
+} from './registry'
 
 // 注册各模块 mock 路由（副作用导入）
 import './handlers/auth'
@@ -42,15 +49,7 @@ export async function dispatchMock<T>(options: MockRequest): Promise<ApiResponse
       data: null as T
     }
   }
-  const token = getToken()
-  const ctx: MockContext = {
-    method: options.method.toUpperCase(),
-    url: options.url,
-    params: options.params ?? {},
-    data: (options.data ?? {}) as Record<string, unknown>,
-    pathParams: matched.pathParams,
-    headers: token ? { Authorization: `Bearer ${token}` } : {}
-  }
+  const ctx = buildContext(options, matched.pathParams)
   try {
     const data = await matched.handler(ctx)
     return ok(data as T)
@@ -60,4 +59,92 @@ export async function dispatchMock<T>(options: MockRequest): Promise<ApiResponse
     }
     throw error
   }
+}
+
+function buildContext(options: MockRequest, pathParams: Record<string, string>): MockContext {
+  const token = getToken()
+  return {
+    method: options.method.toUpperCase(),
+    url: options.url,
+    params: options.params ?? {},
+    data: (options.data ?? {}) as Record<string, unknown>,
+    pathParams,
+    headers: token ? { Authorization: `Bearer ${token}` } : {}
+  }
+}
+
+/** 每段文字的间隔与字数：整段回答约 1 秒，便于手工检查进度提示和“停止生成” */
+const STREAM_STEP_MS = 100
+const STREAM_PIECE_CHARS = 3
+
+/** 可被 AbortSignal 打断的等待 */
+function pause(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException('The operation was aborted.', 'AbortError'))
+      return
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    function onAbort(): void {
+      clearTimeout(timer)
+      reject(new DOMException('The operation was aborted.', 'AbortError'))
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+/**
+ * 流式 mock：与真实后端一样，要么返回 JSON 信封（校验失败、无来源的直接回答），
+ * 要么按 status → delta… → done / error 的顺序产出事件并返回 null。
+ * 中途被 signal 打断时抛 AbortError，且不保存任何内容。
+ */
+export async function dispatchMockStream(
+  options: MockRequest,
+  onEvent: (event: string, data: unknown) => void,
+  signal?: AbortSignal
+): Promise<ApiResponse<unknown> | null> {
+  await delay()
+  const matched = findRoute(options.method, options.url)
+  if (!matched) {
+    return {
+      code: -1,
+      message: `[mock] 接口未实现：${options.method.toUpperCase()} ${options.url}（契约见 docs/api.md）`,
+      data: null
+    }
+  }
+  let result: unknown
+  try {
+    result = await matched.handler(buildContext(options, matched.pathParams))
+  } catch (error) {
+    if (error instanceof MockError) return { code: error.code, message: error.message, data: null }
+    throw error
+  }
+  if (!isMockStreamPlan(result)) return ok(result)
+
+  onEvent('status', {
+    stage: 'retrieved',
+    docCount: result.docCount,
+    platformCount: result.platformCount
+  })
+  onEvent('status', { stage: 'generating' })
+  const pieces: string[] = []
+  for (let index = 0; index < result.text.length; index += STREAM_PIECE_CHARS) {
+    pieces.push(result.text.slice(index, index + STREAM_PIECE_CHARS))
+  }
+  for (const [index, piece] of pieces.entries()) {
+    await pause(STREAM_STEP_MS, signal)
+    onEvent('delta', { text: piece })
+    if (result.failure && index === 0) {
+      await pause(STREAM_STEP_MS, signal)
+      result.failure.record()
+      onEvent('error', { code: result.failure.code, message: result.failure.message })
+      return null
+    }
+  }
+  await pause(STREAM_STEP_MS, signal)
+  onEvent('done', { ...(result.commit() as Record<string, unknown>), truncated: false })
+  return null
 }

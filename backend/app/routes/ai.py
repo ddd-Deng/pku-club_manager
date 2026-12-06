@@ -1,30 +1,46 @@
 """RAG 问答、文档检索与个人对话接口。"""
 
+import asyncio
+import json
+import logging
 import time
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from functools import partial
+from typing import NoReturn
 
+import anyio
 from fastapi import APIRouter, Query, Request
+from fastapi.responses import StreamingResponse
 from sqlalchemy import delete, func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
+from starlette.concurrency import run_in_threadpool
 
 from app import audit
 from app.common import BusinessError, fail, ok, page_result, utcnow
-from app.llm_client import LLMError
+from app.llm_client import ChatModel, LLMError, is_truncated
 from app.models import AiConversation, AiMessage, KbDocument
 from app.permissions import Scope, allowed_scope, document_filter, require_club
-from app.platform_data import collect, visible_refs
+from app.platform_data import Source, collect, visible_refs
 from app.prompts import NO_HIT_ANSWER, build_messages, is_no_hit_answer, split_citation
-from app.retrieval import retrieve, search_documents
+from app.retrieval import Chunk, retrieve, search_documents
 from app.schemas import AiChatPayload
 from app.security import CurrentUser, Db, authenticate
 from app.serializers import conversation_data, kb_document_data, message_data, public_references
+from app.stream_text import CitationHold
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/ai", tags=["AI 问答"])
 
 HISTORY_MESSAGES = 10
 # 追问拼接后的检索词总长度上限
 FOLLOWUP_QUERY_LIMIT = 200
 TITLE_LENGTH = 30
+# 流式等待模型出字时，每隔这么久发一行 SSE 注释作为心跳
+HEARTBEAT_SECONDS = 15
+# 审计里 error_code=499 表示客户端中断（流式回答中途断开）
+CLIENT_CLOSED = 499
 UNAVAILABLE = "AI 服务暂时不可用"
 NOT_ENABLED = "AI 功能暂未启用"
 
@@ -108,8 +124,62 @@ def followup_query(question: str, previous: str | None, max_chars: int) -> str:
     return f"{previous[:room]} {question}" if room > 0 else question
 
 
-@router.post("/chat")
-def chat(payload: AiChatPayload, request: Request):
+@dataclass
+class ChatPlan:
+    """“准备”阶段的结果：鉴权、权限范围、检索、历史都已完成，之后不再持有数据库连接。"""
+
+    sessions: sessionmaker[Session]
+    payload: AiChatPayload
+    user_id: str
+    club_id: str | None
+    chunks: list[Chunk]
+    sources: list[Source]
+    history: list[tuple[str, str]]
+    now: datetime
+    model: str
+    started: float
+    logged: bool = False
+
+    @property
+    def needs_model(self) -> bool:
+        return bool(self.chunks or self.sources)
+
+    @property
+    def source_count(self) -> int:
+        return len(self.chunks) + len(self.sources)
+
+    def messages(self) -> list[dict[str, str]]:
+        return build_messages(
+            self.payload.question, self.chunks, self.history, self.sources, self.now
+        )
+
+    def log(self, status: audit.Status, **fields) -> None:
+        """写一条审计；每次问答至多一条，重复调用被忽略。"""
+        if self.logged:
+            return
+        self.logged = True
+        audit.record(
+            self.sessions,
+            user_id=self.user_id,
+            action="chat",
+            club_id=self.club_id,
+            question_length=len(self.payload.question),
+            # 送入模型的来源总数（知识库片段 + 平台来源）；ref_doc_ids 只记录知识库文档
+            hit_count=self.source_count,
+            ref_doc_ids=list(dict.fromkeys(chunk.document_id for chunk in self.chunks)),
+            model=self.model if self.needs_model else None,
+            status=status,
+            latency_ms=audit.elapsed_ms(self.started),
+            **{"conversation_id": self.payload.conversation_id, **fields},
+        )
+
+
+def prepare_chat(request: Request, payload: AiChatPayload) -> ChatPlan:
+    """问答的共享“准备”：/chat 与 /chat/stream 都经由这里，权限逻辑只有这一份。
+
+    鉴权、对话归属、社团范围、AI 是否启用、权限范围、历史校验、检索与平台数据都在这里完成；
+    失败抛 BusinessError。返回时数据库事务已结束。
+    """
     sessions, llm = request.app.state.sessions, request.app.state.llm
     settings = request.app.state.settings
     question = payload.question
@@ -154,44 +224,31 @@ def chat(payload: AiChatPayload, request: Request):
         # 平台数据不接收用户：任何角色得到的结果相同
         sources = collect(db, query, club_id, now)
 
-    entry = {
-        "user_id": user_id,
-        "action": "chat",
-        "club_id": club_id,
-        "conversation_id": payload.conversation_id,
-        "question_length": len(question),
-        # 送入模型的来源总数（知识库片段 + 平台来源）；ref_doc_ids 只记录知识库文档
-        "hit_count": len(chunks) + len(sources),
-        "ref_doc_ids": list(dict.fromkeys(chunk.document_id for chunk in chunks)),
-        "model": llm.model if chunks or sources else None,
-    }
+    return ChatPlan(
+        sessions, payload, user_id, club_id, chunks, sources, history, now, llm.model, started
+    )
 
-    def log(status: audit.Status, **fields) -> None:
-        audit.record(
-            sessions,
-            status=status,
-            latency_ms=audit.elapsed_ms(started),
-            **{**entry, **fields},
-        )
 
-    # 调用模型期间不持有数据库事务
-    answer, usage, cited = NO_HIT_ANSWER, {}, []
-    if chunks or sources:
-        try:
-            result = llm.chat(build_messages(question, chunks, history, sources, now))
-        except LLMError:
-            log("error", error_code=5000)
-            fail(5000, UNAVAILABLE, 503)
-        usage = {
-            "prompt_tokens": result.prompt_tokens,
-            "completion_tokens": result.completion_tokens,
-        }
-        answer, cited = split_citation(result.content, len(chunks) + len(sources))
+def model_failed(plan: ChatPlan, **usage) -> NoReturn:
+    """模型调用失败（含流式中途失败）：记一条审计并返回 5000。"""
+    plan.log("error", error_code=5000, **usage)
+    fail(5000, UNAVAILABLE, 503)
+
+
+def finish_chat(plan: ChatPlan, content: str | None, usage: dict) -> dict:
+    """问答的共享“收尾”：解析引用、保存一问一答、写审计，返回响应数据。
+
+    content 为模型的完整原文；没有送入任何来源（未调用模型）时为 None。
+    失败时记审计并抛 BusinessError。每次问答审计恰好一条。
+    """
+    payload, chunks, sources = plan.payload, plan.chunks, plan.sources
+    answer, cited = NO_HIT_ANSWER, []
+    if plan.needs_model:
+        answer, cited = split_citation(content or "", plan.source_count)
         if not answer:  # 只有引用行，等同于内容为空
-            log("error", error_code=5000, **usage)
-            fail(5000, UNAVAILABLE, 503)
+            model_failed(plan, **usage)
     seen, references = [], []
-    if (chunks or sources) and not is_no_hit_answer(answer):
+    if plan.needs_model and not is_no_hit_answer(answer):
         # 编号与送入模型的顺序一致：先知识库片段，再平台来源；同一来源只记一次
         numbered = [("document", chunk.document_id, chunk.title, None) for chunk in chunks]
         numbered += [(source.type, source.id, source.title, source.club_id) for source in sources]
@@ -205,12 +262,137 @@ def chat(payload: AiChatPayload, request: Request):
         references = public_references(seen)
 
     try:
-        conversation_id = save_turn(sessions, payload, user_id, club_id, answer, seen)
+        conversation_id = save_turn(
+            plan.sessions, payload, plan.user_id, plan.club_id, answer, seen
+        )
     except BusinessError as error:  # 例如调用模型期间对话已被删除
-        log("error", error_code=error.code, **usage)
+        plan.log("error", error_code=error.code, **usage)
         raise
-    log("ok" if chunks or sources else "no_hit", conversation_id=conversation_id, **usage)
-    return ok({"conversationId": conversation_id, "answer": answer, "references": references})
+    plan.log("ok" if plan.needs_model else "no_hit", conversation_id=conversation_id, **usage)
+    return {"conversationId": conversation_id, "answer": answer, "references": references}
+
+
+@router.post("/chat")
+def chat(payload: AiChatPayload, request: Request):
+    plan = prepare_chat(request, payload)
+    # 调用模型期间不持有数据库事务
+    content, usage = None, {}
+    if plan.needs_model:
+        try:
+            result = request.app.state.llm.chat(plan.messages())
+        except LLMError:
+            model_failed(plan)
+        content = result.content
+        usage = {
+            "prompt_tokens": result.prompt_tokens,
+            "completion_tokens": result.completion_tokens,
+        }
+    return ok(finish_chat(plan, content, usage))
+
+
+def sse(event: str, data: dict) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+async def blocking(function: Callable, *args, **kwargs):
+    """在线程池里执行同步的数据库收尾；被取消时也要做完，避免保存和审计各丢一半。"""
+    with anyio.CancelScope(shield=True):
+        return await run_in_threadpool(partial(function, *args, **kwargs))
+
+
+async def pump_model(llm: ChatModel, plan: ChatPlan, queue: asyncio.Queue) -> None:
+    """把上游的流读进队列，使主循环可以在等待期间发心跳；错误作为队列里的一项传出。"""
+    try:
+        async for chunk in llm.stream(plan.messages()):
+            await queue.put(chunk)
+        await queue.put(None)
+    except Exception as error:
+        await queue.put(error)
+
+
+async def chat_events(llm: ChatModel, plan: ChatPlan) -> AsyncIterator[str]:
+    """/chat/stream 的事件流。流开始后的失败只能用 error 事件表达；审计恰好一条。"""
+    usage: dict = {}
+    finish_reason = None
+    hold, parts = CitationHold(), []
+    queue: asyncio.Queue = asyncio.Queue()
+    pump = None
+    try:
+        yield sse(
+            "status",
+            {
+                "stage": "retrieved",
+                "docCount": len(plan.chunks),
+                "platformCount": len(plan.sources),
+            },
+        )
+        pump = asyncio.create_task(pump_model(llm, plan, queue))
+        yield sse("status", {"stage": "generating"})
+        while True:
+            try:
+                item = await asyncio.wait_for(queue.get(), HEARTBEAT_SECONDS)
+            except TimeoutError:
+                yield ": ping\n\n"
+                continue
+            if item is None:
+                break
+            if isinstance(item, Exception):
+                raise item
+            if item.text:
+                parts.append(item.text)
+                if delta := hold.feed(item.text):
+                    yield sse("delta", {"text": delta})
+            else:
+                finish_reason = item.finish_reason
+                usage = {
+                    "prompt_tokens": item.prompt_tokens,
+                    "completion_tokens": item.completion_tokens,
+                }
+        data = await blocking(finish_chat, plan, "".join(parts), usage)
+        yield sse("done", {**data, "truncated": is_truncated(finish_reason)})
+    except LLMError:
+        try:
+            await blocking(model_failed, plan, **usage)
+        except BusinessError as error:
+            yield sse("error", {"code": error.code, "message": error.message})
+    except BusinessError as error:  # finish_chat 已经记过审计
+        yield sse("error", {"code": error.code, "message": error.message})
+    except (GeneratorExit, asyncio.CancelledError):
+        # 客户端中途断开：不保存回答；同步写审计，此时不能再等待
+        plan.log("error", error_code=CLIENT_CLOSED)
+        raise
+    except Exception as error:
+        logger.error("流式问答异常：%s", type(error).__name__)
+        plan.log("error", error_code=5000)
+        yield sse("error", {"code": 5000, "message": UNAVAILABLE})
+    finally:
+        if pump is not None:
+            pump.cancel()
+
+
+class EventStreamResponse(StreamingResponse):
+    """发送中途失败（例如客户端断开）时立刻关闭事件生成器，使审计和上游连接及时收尾。"""
+
+    async def stream_response(self, send) -> None:
+        try:
+            await super().stream_response(send)
+        finally:
+            with anyio.CancelScope(shield=True):
+                await self.body_iterator.aclose()
+
+
+@router.post("/chat/stream")
+async def chat_stream(payload: AiChatPayload, request: Request):
+    """流式问答。校验、权限、检索都在流开始前完成，失败仍返回 JSON 信封；
+    没有来源（不调用模型）时也直接返回 JSON；只有要调用模型时才返回 text/event-stream。"""
+    plan = await run_in_threadpool(prepare_chat, request, payload)
+    if not plan.needs_model:
+        return ok(await run_in_threadpool(finish_chat, plan, None, {}))
+    return EventStreamResponse(
+        chat_events(request.app.state.llm, plan),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 def save_turn(sessions, payload: AiChatPayload, user_id, club_id, answer, references) -> str:

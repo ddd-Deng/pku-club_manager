@@ -13,6 +13,7 @@
     "test:admin-mock": "node --test tests/admin-mock.test.mjs",
     "test:ai-mock": "node --test tests/ai-mock.test.mjs",
     "test:ai-ui": "node --test tests/ai-ui.test.mjs",
+    "test:ai-stream": "node --test tests/ai-stream.test.mjs",
     "lint:fix": "eslint . --fix",
     "format": "prettier --config .prettierrc.json --ignore-path .prettierignore --write \"src/**/*.{ts,vue,css}\" \"../docs/**/*.md\" \"*.{js,json,md}\""
   },

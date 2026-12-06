@@ -5,7 +5,7 @@ import { getAuditLogs } from '@/api/audit'
 import StateBlock from '@/components/StateBlock.vue'
 import type { AiAuditAction, AiAuditLog, AiAuditStatus } from '@/types/ai'
 import { AI_AUDIT_ACTION_LABELS, AI_AUDIT_STATUS_LABELS } from '@/utils/constants'
-import { formatDateTime } from '@/utils/format'
+import { formatAuditErrorCode, formatDateTime } from '@/utils/format'
 
 /** AI 调用审计（仅系统管理员）：只展示接口返回的元数据，没有任何内容文本，也不能修改 */
 const actionOptions = Object.entries(AI_AUDIT_ACTION_LABELS) as [AiAuditAction, string][]
@@ -163,7 +163,7 @@ onMounted(loadData)
           <template #default="{ row }">{{ orDash(row.conversationId) }}</template>
         </el-table-column>
         <el-table-column label="错误码" width="80">
-          <template #default="{ row }">{{ orDash(row.errorCode) }}</template>
+          <template #default="{ row }">{{ formatAuditErrorCode(row.errorCode) }}</template>
         </el-table-column>
         <el-table-column prop="hitCount" label="送入来源数" width="100" />
         <el-table-column label="引用文档 ID" min-width="140" show-overflow-tooltip>

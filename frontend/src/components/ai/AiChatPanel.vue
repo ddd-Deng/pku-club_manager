@@ -22,6 +22,14 @@ const canSend = computed(
   () => Boolean(chat.draft.trim()) && !chat.sending && !chat.messagesLoading && !chat.messagesError
 )
 
+/** 进度提示：只说明阶段和数量，不展示资料标题，也没有模型的思考过程 */
+const progressText = computed(() => {
+  const status = chat.streamStatus
+  if (!status) return '正在检索资料…'
+  const count = (status.docCount ?? 0) + (status.platformCount ?? 0)
+  return count > 0 ? `已找到 ${count} 条相关资料，正在生成回答…` : '正在生成回答…'
+})
+
 function openReference(reference: AiReference): void {
   const target = referenceRoute(reference)
   if (target) void router.push(target)
@@ -41,7 +49,10 @@ async function scrollToBottom(): Promise<void> {
   if (scroller.value) scroller.value.scrollTop = scroller.value.scrollHeight
 }
 
-watch(() => [chat.messages.length, chat.pendingQuestion, showHistory.value], scrollToBottom)
+watch(
+  () => [chat.messages.length, chat.pendingQuestion, chat.streamText, showHistory.value],
+  scrollToBottom
+)
 
 onMounted(() => {
   void chat.loadConversations()
@@ -80,6 +91,7 @@ onMounted(() => {
             :class="`ai-panel__message--${message.role}`"
           >
             <div class="ai-panel__bubble">{{ message.content }}</div>
+            <div v-if="message.truncated" class="ai-panel__truncated">回答可能不完整</div>
             <div v-if="message.references.length > 0" class="ai-panel__references">
               <span>引用来源：</span>
               <el-tag
@@ -100,7 +112,10 @@ onMounted(() => {
             <div class="ai-panel__message ai-panel__message--user">
               <div class="ai-panel__bubble">{{ chat.pendingQuestion }}</div>
             </div>
-            <div class="ai-panel__thinking" role="status">正在生成回答，请稍候…</div>
+            <div v-if="chat.streamText" class="ai-panel__message">
+              <div class="ai-panel__bubble">{{ chat.streamText }}</div>
+            </div>
+            <div class="ai-panel__thinking" role="status">{{ progressText }}</div>
           </template>
         </StateBlock>
       </div>
@@ -113,6 +128,15 @@ onMounted(() => {
         :closable="false"
         :title="chat.sendError"
         description="你的问题已保留在输入框中，可以稍后重新发送。"
+      />
+
+      <el-alert
+        v-if="chat.sendNotice"
+        class="ai-panel__error"
+        type="info"
+        show-icon
+        :closable="false"
+        :title="chat.sendNotice"
       />
 
       <div class="ai-panel__composer">
@@ -128,9 +152,8 @@ onMounted(() => {
           aria-label="问题"
           @keydown.enter="onKeydown"
         />
-        <el-button type="primary" :loading="chat.sending" :disabled="!canSend" @click="chat.send()">
-          发送
-        </el-button>
+        <el-button v-if="chat.sending" type="danger" plain @click="chat.stop()">停止生成</el-button>
+        <el-button v-else type="primary" :disabled="!canSend" @click="chat.send()">发送</el-button>
       </div>
     </section>
   </div>
@@ -221,6 +244,11 @@ onMounted(() => {
 
 .ai-panel__reference--link {
   cursor: pointer;
+}
+
+.ai-panel__truncated {
+  font-size: 12px;
+  color: var(--app-color-text-secondary);
 }
 
 .ai-panel__thinking {

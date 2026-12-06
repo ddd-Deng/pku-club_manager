@@ -28,6 +28,7 @@ const compiled = await build({
     export { ApiError } from './src/api/request';
     export { checkKbFile } from './src/utils/kbFile';
     export { referenceRoute, referenceText } from './src/utils/aiReference';
+    export { formatAuditErrorCode } from './src/utils/format';
     export { mockDb } from './src/mock/db';`,
     resolveDir: directory,
     loader: 'ts'
@@ -167,4 +168,11 @@ test('reference tags show their type and only link to pages that exist', async (
   assert.equal(referenceRoute({ type: 'notice', id: 'n-2', title: '无社团' }), null)
   assert.equal(referenceRoute(doc), null)
   assert.equal(referenceRoute({ type: 'guide', id: 'g-1', title: '报名活动' }), null)
+})
+
+test('audit error codes: 499 reads as client interrupted, others stay numeric', async () => {
+  const { formatAuditErrorCode } = await setup()
+  assert.equal(formatAuditErrorCode(499), '客户端中断')
+  assert.equal(formatAuditErrorCode(5000), 5000)
+  assert.equal(formatAuditErrorCode(null), '—')
 })

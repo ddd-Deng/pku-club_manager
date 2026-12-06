@@ -1,8 +1,9 @@
 import axios, { type AxiosError, type Method } from 'axios'
 import { ElMessage } from 'element-plus'
 
-import { dispatchMock, isMockEnabled } from '@/mock'
+import { dispatchMock, dispatchMockStream, isMockEnabled } from '@/mock'
 import type { ApiResponse } from '@/types/common'
+import { isAbortError, readEvents, StreamIdleError } from '@/utils/sse'
 import { clearToken, getToken } from '@/utils/storage'
 
 /** 请求配置：页面 / api 模块统一使用，mock 与真实模式共用 */
@@ -126,4 +127,110 @@ function normalizeError(error: unknown): ApiError {
     return new ApiError(-1, error.message)
   }
   return new ApiError(-1, '未知错误')
+}
+
+/** 流式响应连续这么久没有任何数据（含服务端每 15 秒一次的心跳）就判定超时 */
+export const STREAM_IDLE_TIMEOUT_MS = 45000
+
+function streamUrl(path: string): string {
+  const base = String(import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '')
+  return `${base}${path}`
+}
+
+/** 读取 JSON 信封（流开始前的失败，或无来源时的直接回答）；HTTP 状态不影响业务码的解读 */
+async function readEnvelope<T>(response: Response): Promise<ApiResponse<T>> {
+  let body: ApiResponse<T> | undefined
+  try {
+    body = (await response.json()) as ApiResponse<T>
+  } catch {
+    body = undefined
+  }
+  if (!body || typeof body.code !== 'number') {
+    if (response.status === 401) {
+      clearToken()
+      unauthorizedHandler()
+      throw new ApiError(401, '登录已失效，请重新登录')
+    }
+    throw new ApiError(-1, '网络异常，请检查后端服务是否启动')
+  }
+  // HTTP 401 即使信封缺失业务码也要清登录态；unwrap 会处理 code === 401
+  if (response.status === 401 && body.code !== 401) {
+    clearToken()
+    unauthorizedHandler()
+  }
+  return body
+}
+
+/**
+ * 流式请求入口（POST + text/event-stream）。
+ *
+ * - 响应为 JSON（流开始前的校验、权限、AI 未启用，HTTP 200 或 503；或无来源时的直接回答）时，
+ *   按统一信封解开：成功返回 data，失败抛 ApiError，401 与普通请求一样清登录态；
+ * - 响应为事件流时，逐个事件交给 onEvent，结束后返回 undefined；
+ * - signal 中止时抛 AbortError（不弹提示）；超过 idleMs 没有任何数据抛 ApiError(-1)。
+ * mock 模式下由 mock 层模拟同样的两种响应。
+ */
+export async function requestStream<T = never>(
+  options: RequestOptions,
+  onEvent: (event: string, data: unknown) => void,
+  signal?: AbortSignal,
+  idleMs: number = STREAM_IDLE_TIMEOUT_MS
+): Promise<T | undefined> {
+  try {
+    if (isMockEnabled()) {
+      const envelope = await dispatchMockStream(options, onEvent, signal)
+      return envelope ? unwrap<T>(envelope as ApiResponse<T>) : undefined
+    }
+    const token = getToken()
+    let response: Response
+    try {
+      response = await fetch(streamUrl(options.url), {
+        method: options.method,
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'text/event-stream, application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        },
+        body: JSON.stringify(options.data ?? {}),
+        signal
+      })
+    } catch (error) {
+      if (isAbortError(error)) throw error
+      throw new ApiError(-1, '网络异常，请检查后端服务是否启动')
+    }
+    const type = response.headers.get('content-type') ?? ''
+    if (!type.includes('text/event-stream') || !response.ok || !response.body) {
+      return unwrap<T>(await readEnvelope<T>(response))
+    }
+    try {
+      await readEvents(
+        response.body,
+        (item) => {
+          let data: unknown
+          try {
+            data = JSON.parse(item.data)
+          } catch {
+            return
+          }
+          onEvent(item.event, data)
+        },
+        { idleMs, signal }
+      )
+    } catch (error) {
+      if (error instanceof StreamIdleError) {
+        throw new ApiError(-1, '响应超时，请稍后重试')
+      }
+      if (isAbortError(error)) throw error
+      if (error instanceof ApiError) throw error
+      throw new ApiError(-1, '网络异常，连接已中断')
+    }
+    return undefined
+  } catch (error) {
+    if (isAbortError(error)) throw error
+    const apiError = normalizeError(error)
+    if (!options.silent) {
+      ElMessage.error(apiError.message)
+    }
+    throw apiError
+  }
 }

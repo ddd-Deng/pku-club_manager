@@ -448,7 +448,7 @@
   2. 标题命中最多占 4 个片段，默认 `KB_TOP_K=3` 时会挤掉部分全文结果；是否把默认值提到 4？（我没改。）
   3. 追问拼接不判断上一轮是否有命中；若上一轮是“你好”之类，拼接无害但无益。是否需要只拼接“上一轮有来源”的问题？（我没做，保持简单。）
   4. 标题含泛词的部分不能靠公共子串命中（如“招新说明汇总”问“招新说明”仍可由规则 A 命中，但“招新说明汇总表”问“招新”不会）；泛词表是否要调整？
-- **待人工审核：权限相关代码**。范围：`backend/app/retrieval.py`（`title_chunks`、`title_match`、`retrieve`）、`backend/app/routes/ai.py`（`followup_query` 及其与 `usable_history` 的衔接）、`backend/tests/test_ai_title_retrieval.py`、`backend/tests/test_ai_followup.py`。结论：
+- **待人工审核：权限相关代码**。范围：`backend/app/retrieval.py`（`title_chunks`、`title_match`、`retrieve`）、`backend/app/routes/ai.py`（`followup_query` 及其与 `usable_history` 的衔接）、`backend/tests/test_ai_title_retrieval.py`、`backend/tests/test_ai_followup.py`。结论：审核通过
 
 ## 检索改进 · 2026-12-06 · 审核意见处理
 
@@ -480,4 +480,46 @@
   1. `tests/test_site_guide.py` 里要求出现“占位页面”的那一行断言与 `d8c64a9` 冲突，推送前须处理，否则 CI 失败：删掉该行，或改为“不得出现‘通知列表’‘标记已读’字样”。
   2. 泛词表里不含“章程”“须知”等常见词，它们仍是核心词。
   3. 两个字的核心词会让问题里含这两个字时就带出该文档（见“行为变化提示”）。若觉得过宽，可以把核心词的最小长度提到 3，但这样“招新”“例会”这类两字词就无法命中。
-- **待人工审核：权限相关代码**。范围：`backend/app/retrieval.py`（`title_terms`、`title_match`、`title_chunks`、`retrieve`）、`backend/app/routes/ai.py`（`usable_messages`、`previous_sourced_question`、`followup_query` 及它们在 `chat` 中的衔接）、`backend/tests/test_ai_title_retrieval.py`、`backend/tests/test_ai_followup.py`。结论：
+- **待人工审核：权限相关代码**。范围：`backend/app/retrieval.py`（`title_terms`、`title_match`、`title_chunks`、`retrieve`）、`backend/app/routes/ai.py`（`usable_messages`、`previous_sourced_question`、`followup_query` 及它们在 `chat` 中的衔接）、`backend/tests/test_ai_title_retrieval.py`、`backend/tests/test_ai_followup.py`。结论：审核通过
+
+## 流式输出 · 2026-12-06 · 问答增加流式输出和进度提示
+
+- **任务（原话摘要）**：新分支 `feat/ai-streaming`（从已含平台数据与检索优化的 `main` 开出，确认 `e3cab88`）。阶段 0 方案经审核通过；决定：客户端断开审计记 `error`＋`error_code=499`；停止生成丢弃半截文字、保留输入框；新配置 `LLM_STREAM_MAX_SECONDS=120`、心跳 15 秒；拿不到 `usage` 记空值、不发 `stream_options`；引用行之后不再发 `delta`；`api.md` 放在前端那次提交；旧 `/chat` 保留；并发上限本次不做；读取 `finish_reason`（`length` 照常保存并带 `truncated:true`，非正常结束且内容为空映射为 `LLMError`）；补充：区分“检索无来源（JSON）”与“有来源但模型答没有相关信息（流式）”，`requestStream` 同时处理 HTTP 503 与 HTTP 200 的 JSON，测试覆盖“只有心跳没有文字”不提前超时。不 push／merge／rebase，不加署名行，不调用真实模型。
+- **提交**：
+
+  | commit | 内容 |
+  |---|---|
+  | `119c5fa` | ① 重构：`routes/ai.py` 的 `chat` 拆成 `prepare_chat`（鉴权、对话归属、社团范围、AI 是否启用、权限范围、历史、追问拼接、检索、平台数据）与 `finish_chat`（引用解析、保存、审计）；零行为变化，既有 `-k ai` 的 305 项不改直接通过 |
+  | `1248b4a` | ② `llm_client.stream`：异步读取上游 SSE，只取 `delta.content`、`finish_reason`、`usage`，忽略 `reasoning_content`；错误统一为 `LLMError`，日志只记状态、耗时、异常类型；单次读取超时沿用 `LLM_TIMEOUT_SECONDS`，总时长 `LLM_STREAM_MAX_SECONDS`；`is_truncated` |
+  | `f6a97cc` | ③ `POST /api/ai/chat/stream`、`stream_text.CitationHold`、`EventStreamResponse`；`FakeLLM.stream`；`test_http.py` 的接口总数 55→56 |
+  | `84444b9` | ④ 前端：`utils/sse.ts`、`requestStream`、`chatStream`、`composables/useAiStream.ts`、store／面板改造、mock 流式、`docs/api.md` 7.4.1 |
+  | 本记录的提交 | ⑤ 日志、测试记录、冒烟清单 6.6、README、`CLAUDE.md` |
+
+- **与方案不同或方案没写到的地方**：
+  1. **共享流程留在 `routes/ai.py`，没有另建 `chat_flow.py`。** 既有测试用 `monkeypatch.setattr("app.routes.ai.collect" / ".utcnow" / ".retrieve")` 打补丁，搬走后补丁失效，要改动既有测试，与“既有测试不变”冲突。只把与权限无关的引用行缓冲单独放进 `app/stream_text.py`。
+  2. **`finish_reason` 的处理细节**：`length` 之外的非 `stop` 原因（如 `sensitive`）在内容非空时也标 `truncated:true`（方案只规定了 `length` 和“内容为空”两种情形，这是我的判断，偏保守）；上游既没有 `[DONE]` 也没有 `finish_reason` 就结束，按“流不完整”处理为 `LLMError`。
+  3. **499 可行**：`ai_audit_logs.error_code` 是可空整数，没有取值约束，也不需要迁移；`api.md` 7.4.1 与 7.9 已写明“499 = 客户端中断”。审计页（`/admin/ai-audit-logs`）直接显示数字 499，没有做文字标签。
+  4. **`EventStreamResponse`**：Starlette 1.8 在 ASGI spec ≥ 2.4 且发送失败（`OSError`）时不会主动关闭事件生成器，要靠事件循环的收尾钩子，时间不确定。重写 `stream_response` 在 `finally` 里关闭生成器，使审计和上游连接及时收尾。
+  5. **`done` 总是带 `truncated`（布尔）**；`truncated` 不入库，只存在于刚生成的那条本地消息里。
+  6. **`requestStream` 放在 `request.ts`**（唯一用 `fetch` 的地方），以保持“所有请求走 `request.ts`、token 与 401 统一处理”。
+  7. **mock 流式**把整段回答拉长到约 1 秒（每 3 个字 100 ms），便于手工点“停止生成”；mock 的 `/chat/stream` 在没有来源时与后端一样直接返回 JSON。
+- **验证（均为本次实际运行；环境同前：临时 mysql:8.4.11，端口 3308，库 `campus_club_test`，随机密码，用后删除；未读取 `.env`；假模型，pytest 禁止联网）**：
+
+  | 命令 | 结果 |
+  |---|---|
+  | `ruff check app tests`、`ruff format --check app tests`（backend） | 通过；`build/lib` 副本上 `ruff check` 同样通过 |
+  | 全量 `pytest`（临时 MySQL） | **497 通过**（1 条 httpx 弃用警告）。新增：`test_ai_llm_stream.py` 24、`test_stream_text.py` 30、`test_ai_stream.py` 38；既有测试没有改动，仅 `test_http.py` 的接口总数断言 55→56 |
+  | 前端 `npm run lint`、`npm run type-check` | 退出码 0 |
+  | 前端 `node --test tests/ai-stream.test.mjs tests/ai-ui.test.mjs tests/ai-mock.test.mjs tests/admin-mock.test.mjs` | **35 通过**（`ai-stream` 新增 20；既有 15 不改） |
+  | `VITE_USE_MOCK=true npx vite`，请求首页与相关模块 | 均返回 200，无编译错误 |
+  | 无头 Chrome 脚本（mock 模式，脚本在会话临时目录，未入库；**不是人工点检**） | 4 项通过：进度提示与逐步出字、完成后的引用、停止生成（半截文字消失、问题保留、无新消息）、停止后重发与模拟故障 |
+
+  **变异检查**：把“出现 `引用` 起仍发增量”“客户端断开不写审计”“空闲计时不随心跳重置”分别弄坏，对应测试均失败；把 `EventStreamResponse` 换回普通 `StreamingResponse`，断开测试**仍然通过**——这个测试不能证明该重写的必要性（生成器在测试里会被很快回收），保留它是为了让收尾的时机确定。
+- **过程中的失误**：①前端 `prettier --write "src/**"` 顺带改了 8 个我没动的视图文件，已用 `git checkout` 还原，只提交相关文件；②一次想读取前端 `.env.development` 的命令被拒绝执行，没有读取任何 `.env` 文件；③无头 Chrome 脚本第一版因选择器和未关闭浏览器而卡住或误报，均为脚本问题，修正后通过。
+- **未验证**：真实模型的流式（`finish_reason` 取值、`usage` 是否存在、响应延迟）；真实 uvicorn 下的客户端断开（只用直接驱动 ASGI 的两种规范版本测过）；ngrok 或其他代理是否缓冲事件流；`docs/ai-smoke-test.md` 6.6 的 F38–F47 待人工执行；共享库与页面。
+- **已知限制**（已写入 `docs/api.md` 7.10）：同时进行的流式连接数和每用户提问次数没有上限；上游已完整结束、正在保存时才断开的极短窗口内，回答可能已被保存，而前端已丢弃显示。
+- **待人工审核：权限相关代码**。范围：`backend/app/routes/ai.py` 的 `prepare_chat`、`finish_chat`、`ChatPlan`（从原 `chat` 搬出，逻辑未变）、`chat_stream`、`chat_events`；`backend/app/stream_text.py`；`backend/app/llm_client.py` 的 `stream`。审核要点：两个接口是否确实共用 `prepare_chat`（`test_both_endpoints_use_the_same_prepare_step`）、`/chat/stream` 是否没有另一条检索或权限路径、引用行是否不会进入增量、思考内容是否不会被读取或保存。结论：审核通过
+- **需要决定**：
+  1. 审计页是否要把错误码 499 显示成文字（目前直接显示数字）。
+  2. 是否要给流式连接设每用户并发上限或每日提问上限（本次按决定不做）。
+  3. 真实模型验证后，是否发送 `stream_options`（当前不发；智谱文档里的参数名是 `chunk_include_usage`，不是 `include_usage`，未验证）。

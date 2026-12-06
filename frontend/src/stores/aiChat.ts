@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { ref, watch } from 'vue'
 
 import * as aiApi from '@/api/ai'
+import { useAiStream } from '@/composables/useAiStream'
 import { useUserStore } from '@/stores/user'
 import type { AiConversation, AiMessage } from '@/types/ai'
 import { AI_QUESTION_MAX_LENGTH } from '@/utils/constants'
@@ -27,6 +28,9 @@ export const useAiChatStore = defineStore('aiChat', () => {
   const pendingQuestion = ref('')
   const sending = ref(false)
   const sendError = ref('')
+  /** 非错误的提示，例如“已停止生成” */
+  const sendNotice = ref('')
+  const stream = useAiStream()
 
   /** 登录身份变化时递增，用于丢弃上一个账号尚未返回的响应 */
   let session = 0
@@ -38,10 +42,12 @@ export const useAiChatStore = defineStore('aiChat', () => {
     messagesLoading.value = false
     messagesError.value = ''
     sendError.value = ''
+    sendNotice.value = ''
   }
 
   function reset(): void {
     session += 1
+    stream.stop()
     sending.value = false
     pendingQuestion.value = ''
     startNew()
@@ -103,10 +109,20 @@ export const useAiChatStore = defineStore('aiChat', () => {
     const current = session
     sending.value = true
     sendError.value = ''
+    sendNotice.value = ''
     pendingQuestion.value = question
     try {
-      const result = await aiApi.chat({ question, conversationId: activeId.value || undefined })
+      const outcome = await stream.start({
+        question,
+        conversationId: activeId.value || undefined
+      })
       if (current !== session) return
+      if (outcome.kind === 'stopped') {
+        // 半截回答已丢弃，服务端也没有保存；问题保留在输入框
+        sendNotice.value = '已停止生成，你的问题仍保留在输入框中。'
+        return
+      }
+      const { result } = outcome
       const createdAt = new Date().toISOString()
       activeId.value = result.conversationId
       messages.value.push(
@@ -116,7 +132,8 @@ export const useAiChatStore = defineStore('aiChat', () => {
           role: 'assistant',
           content: result.answer,
           references: result.references,
-          createdAt
+          createdAt,
+          truncated: result.truncated || undefined
         }
       )
       draft.value = ''
@@ -129,6 +146,11 @@ export const useAiChatStore = defineStore('aiChat', () => {
         pendingQuestion.value = ''
       }
     }
+  }
+
+  /** 停止生成 */
+  function stop(): void {
+    stream.stop()
   }
 
   async function removeConversation(id: string): Promise<void> {
@@ -158,11 +180,15 @@ export const useAiChatStore = defineStore('aiChat', () => {
     pendingQuestion,
     sending,
     sendError,
+    sendNotice,
+    streamText: stream.text,
+    streamStatus: stream.status,
     reset,
     startNew,
     loadConversations,
     openConversation,
     send,
+    stop,
     removeConversation
   }
 })

@@ -31,6 +31,25 @@ export class MockError extends Error {
   }
 }
 
+/**
+ * 流式 mock 的执行计划：handler 返回它时，mock 层按真实后端的顺序模拟事件流。
+ * commit 只在流正常结束时调用（保存对话、记审计），中途停止则什么都不保存，与后端一致。
+ */
+export interface MockStreamPlan {
+  mockStream: true
+  docCount: number
+  platformCount: number
+  /** 完整回答（已去掉引用行） */
+  text: string
+  /** 模拟流开始后的模型失败：先输出一小段文字，再给出 error 事件 */
+  failure?: { code: number; message: string; record: () => void }
+  commit: () => unknown
+}
+
+export function isMockStreamPlan(value: unknown): value is MockStreamPlan {
+  return typeof value === 'object' && value !== null && 'mockStream' in value
+}
+
 export type MockHandler = (ctx: MockContext) => unknown | Promise<unknown>
 
 interface MockRoute {
