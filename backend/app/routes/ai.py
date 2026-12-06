@@ -12,6 +12,7 @@ from app.common import BusinessError, fail, ok, page_result, utcnow
 from app.llm_client import LLMError
 from app.models import AiConversation, AiMessage, KbDocument
 from app.permissions import Scope, allowed_scope, document_filter, require_club
+from app.platform_data import collect, visible_refs
 from app.prompts import NO_HIT_ANSWER, build_messages, is_no_hit_answer, split_citation
 from app.retrieval import search, search_documents
 from app.schemas import AiChatPayload
@@ -55,13 +56,22 @@ def usable_history(db: Session, scope: Scope, conversation_id: str) -> list[tupl
     后续回答可能复述过其中内容。截断点按整个对话判断，失效轮次滑出最近 10 条后仍然有效。
     """
     messages = messages_of(db, conversation_id)
-    cited = {ref["docId"] for message in messages for ref in message.refs}
+    refs = [ref for message in messages for ref in message.refs]
+    cited = {ref["docId"] for ref in refs if "docId" in ref}
     visible = set(
         db.scalars(select(KbDocument.id).where(KbDocument.id.in_(cited), document_filter(scope)))
     )
+    # 平台来源（社团、活动、公告、招新）：已删除、已下架或所属社团不存在同样视为失效
+    platform_alive = visible_refs(db, refs)
+
+    def still_visible(ref: dict) -> bool:
+        if "docId" in ref:
+            return ref["docId"] in visible
+        return (ref.get("type"), ref.get("id")) in platform_alive
+
     usable = 0
     for answer in messages[1::2]:
-        if not all(ref["docId"] in visible for ref in answer.refs):
+        if not all(still_visible(ref) for ref in answer.refs):
             break
         usable += 2
     window_start = max(len(messages) - HISTORY_MESSAGES, 0)
@@ -101,6 +111,9 @@ def chat(payload: AiChatPayload, request: Request):
             fail(5000, NOT_ENABLED, 503)
         scope = allowed_scope(db, user)
         chunks = search(db, scope, question, club_id, settings.kb_top_k, settings.kb_min_score)
+        now = utcnow()
+        # 平台数据不接收用户：任何角色得到的结果相同
+        sources = collect(db, question, club_id, now)
         history = (
             usable_history(db, scope, payload.conversation_id) if payload.conversation_id else []
         )
@@ -111,9 +124,10 @@ def chat(payload: AiChatPayload, request: Request):
         "club_id": club_id,
         "conversation_id": payload.conversation_id,
         "question_length": len(question),
-        "hit_count": len(chunks),
+        # 送入模型的来源总数（知识库片段 + 平台来源）；ref_doc_ids 只记录知识库文档
+        "hit_count": len(chunks) + len(sources),
         "ref_doc_ids": list(dict.fromkeys(chunk.document_id for chunk in chunks)),
-        "model": llm.model if chunks else None,
+        "model": llm.model if chunks or sources else None,
     }
 
     def log(status: audit.Status, **fields) -> None:
@@ -126,9 +140,9 @@ def chat(payload: AiChatPayload, request: Request):
 
     # 调用模型期间不持有数据库事务
     answer, usage, cited = NO_HIT_ANSWER, {}, []
-    if chunks:
+    if chunks or sources:
         try:
-            result = llm.chat(build_messages(question, chunks, history))
+            result = llm.chat(build_messages(question, chunks, history, sources, now))
         except LLMError:
             log("error", error_code=5000)
             fail(5000, UNAVAILABLE, 503)
@@ -136,20 +150,22 @@ def chat(payload: AiChatPayload, request: Request):
             "prompt_tokens": result.prompt_tokens,
             "completion_tokens": result.completion_tokens,
         }
-        answer, cited = split_citation(result.content, len(chunks))
+        answer, cited = split_citation(result.content, len(chunks) + len(sources))
         if not answer:  # 只有引用行，等同于内容为空
             log("error", error_code=5000, **usage)
             fail(5000, UNAVAILABLE, 503)
     seen, references = [], []
-    if chunks and not is_no_hit_answer(answer):
-        titles = {chunk.document_id: chunk.title for chunk in chunks}
-        # 解析不到有效编号时退回显示全部检索结果
-        shown = {chunks[number - 1].document_id for number in cited} or set(titles)
-        # 入库保留全部送入过模型的文档供历史权限校验；对外只返回被引用的部分
-        seen = [
-            {"docId": doc_id, "title": title, "cited": doc_id in shown}
-            for doc_id, title in titles.items()
-        ]
+    if (chunks or sources) and not is_no_hit_answer(answer):
+        # 编号与送入模型的顺序一致：先知识库片段，再平台来源；同一来源只记一次
+        numbered = [("document", chunk.document_id, chunk.title, None) for chunk in chunks]
+        numbered += [(source.type, source.id, source.title, source.club_id) for source in sources]
+        # 解析不到有效编号时退回显示全部来源
+        shown = {numbered[number - 1][:2] for number in cited} or {item[:2] for item in numbered}
+        # 入库保留全部送入过模型的来源供历史权限校验；对外只返回被引用的部分
+        for kind, ident, title, owner in dict.fromkeys(numbered):
+            ref = {"type": kind, "title": title, "cited": (kind, ident) in shown}
+            ref |= {"docId": ident} if kind == "document" else {"id": ident, "clubId": owner}
+            seen.append(ref)
         references = public_references(seen)
 
     try:

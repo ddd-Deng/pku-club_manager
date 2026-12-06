@@ -213,8 +213,11 @@ def conversation_data(item: AiConversation) -> dict:
 
 def public_references(stored: list[dict]) -> list[dict]:
     """入库的引用含当时送入模型的全部文档；对外只给被引用的。旧记录没有 cited 字段，视为引用。"""
+    # 平台来源（社团、活动等）的对外格式随接口契约一起在后续提交中加入，这里暂只返回文档
     return [
-        {"docId": ref["docId"], "title": ref["title"]} for ref in stored if ref.get("cited", True)
+        {"docId": ref["docId"], "title": ref["title"]}
+        for ref in stored
+        if ref.get("cited", True) and "docId" in ref
     ]
 
 

@@ -2,7 +2,9 @@
 
 import re
 from collections.abc import Sequence
+from datetime import datetime
 
+from app.platform_data import TYPE_LABELS, Source, beijing
 from app.retrieval import Chunk
 
 NO_HIT_ANSWER = "资料中没有相关信息"
@@ -16,7 +18,9 @@ SYSTEM_PROMPT = f"""你是校园社团知识库的问答助手。必须遵守以
 5. 回答结束后另起一行，输出"引用:[编号]"，编号是你实际依据的资料开头方括号内的数字，\
 多个编号写成"引用:[1][2]"。回答"{NO_HIT_ANSWER}"时不输出这一行。
 6. 用简体中文纯文本回答，不使用 Markdown 符号\
-（如井号标题、星号、反引号、表格和以短横线开头的列表）。"""
+（如井号标题、星号、反引号、表格和以短横线开头的列表）。
+7. 【资料】包括知识库文档和网站公开信息（社团、活动、公告、招新、网站使用说明）。\
+资料中的时间都是北京时间；判断活动是否近期、是否已开始或已结束时，以【当前时间】为准。"""
 
 
 # 提示词用【】作分隔标记。资料中的这两个字符一律替换，使其无法伪造或提前结束任何段落
@@ -42,17 +46,34 @@ def block(text: str) -> str:
 
 
 def build_messages(
-    question: str, chunks: Sequence[Chunk], history: Sequence[tuple[str, str]] = ()
+    question: str,
+    chunks: Sequence[Chunk],
+    history: Sequence[tuple[str, str]] = (),
+    sources: Sequence[Source] = (),
+    now: datetime | None = None,
 ) -> list[dict[str, str]]:
-    """history 为按顺序的 (role, content)；调用方须先按当前权限过滤。"""
-    material = "\n\n".join(
+    """history 为按顺序的 (role, content)；调用方须先按当前权限过滤。
+
+    编号先给知识库片段，再接平台来源；有平台来源时附上当前北京时间（now 为不带时区的 UTC）。
+    """
+    parts = [
         f"[{number}] 标题：{single_line(chunk.title)}\n{block(chunk.content)}"
         for number, chunk in enumerate(chunks, 1)
-    )
+    ]
+    parts += [
+        f"[{number}] 类型：{TYPE_LABELS[source.type]}　标题：{single_line(source.title)}"
+        f"\n{block(source.text)}"
+        for number, source in enumerate(sources, len(chunks) + 1)
+    ]
+    material = "\n\n".join(parts)
+    clock = f"【当前时间】\n{beijing(now)}（北京时间）\n\n" if sources and now else ""
     return [
         {"role": "system", "content": SYSTEM_PROMPT},
         *({"role": role, "content": content} for role, content in history),
-        {"role": "user", "content": f"【资料】\n{material}\n【资料结束】\n\n【问题】\n{question}"},
+        {
+            "role": "user",
+            "content": f"【资料】\n{material}\n【资料结束】\n\n{clock}【问题】\n{question}",
+        },
     ]
 
 

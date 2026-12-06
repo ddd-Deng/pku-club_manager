@@ -23,6 +23,15 @@ pytestmark = pytest.mark.mysql
 NO_HIT = "资料中没有相关信息"
 
 
+@pytest.fixture(autouse=True)
+def knowledge_base_only(monkeypatch):
+    """本文件验证知识库路径：问题里的“社团”等词不应再带入平台数据。
+
+    平台数据（社团、活动、公告、招新）由 test_ai_platform.py 覆盖。
+    """
+    monkeypatch.setattr("app.routes.ai.collect", lambda *args, **kwargs: [])
+
+
 def app_client(sessions, llm):
     settings = Settings(_env_file=None, token_secret="test-secret-" * 4)
     return TestClient(create_app(settings, sessions=sessions, run_jobs=False, llm=llm))

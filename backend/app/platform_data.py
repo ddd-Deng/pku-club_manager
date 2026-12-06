@@ -5,11 +5,16 @@
 - 已软删除的活动对任何人都不存在。
 """
 
-from datetime import datetime
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta, timezone
 
-from sqlalchemy import ColumnElement, and_
+from sqlalchemy import ColumnElement, and_, select
+from sqlalchemy.orm import Session
 
-from app.models import Activity
+from app.common import plain_text
+from app.models import Activity, Club, Notice, Recruitment
+from app.serializers import club_data, registration_count
 
 PUBLIC_STATUSES = ("published", "finished")
 HIDDEN_STATUSES = ("draft", "unpublished")
@@ -28,3 +33,227 @@ def activity_status_filter(status: str | None) -> ColumnElement[bool]:
 def upcoming_activity_filter(now: datetime) -> ColumnElement[bool]:
     """近期活动：已发布、尚未开始、未删除。"""
     return and_(Activity.status == "published", Activity.start_time >= now, live_activity())
+
+
+# ---- 供 AI 问答使用的平台数据 ----------------------------------------------
+# 只取匿名即可看到的内容：函数不接收用户，任何角色（含社长和 admin）得到的结果相同。
+# 个人数据（成员名单、申请、报名人员、通知、场地预约）不在这里读取。
+
+BEIJING = timezone(timedelta(hours=8))
+TYPE_LABELS = {
+    "club": "社团",
+    "activity": "活动",
+    "notice": "社团公告",
+    "recruitment": "招新",
+    "guide": "网站使用说明",
+}
+
+# 每类的条数与每条正文字数上限；总字数封顶，超出时丢弃排在后面的来源
+CLUB_LIMIT, ACTIVITY_LIMIT, NOTICE_LIMIT, RECRUITMENT_LIMIT = 5, 5, 5, 3
+CLUB_DESCRIPTION_CHARS, CLUB_INTRODUCTION_CHARS = 200, 300
+ACTIVITY_DESCRIPTION_CHARS, NOTICE_CHARS, RECRUITMENT_CHARS = 200, 300, 300
+TOTAL_CHARS = 4000
+
+# 触发词。“社团”只是泛指；具体社团由名称、标签、分类名识别
+CLUB_WORDS = ("社团",)
+ACTIVITY_WORDS = ("活动", "近期", "最近", "即将", "报名", "讲座", "比赛")
+PAST_WORDS = ("往期", "过去", "之前", "已结束", "历史", "结束的")
+NOTICE_WORDS = ("公告", "通知")
+RECRUITMENT_WORDS = ("招新", "招募", "纳新")
+MIN_TAG_CHARS = 2
+
+
+@dataclass(frozen=True)
+class Source:
+    type: str
+    id: str
+    title: str
+    text: str
+    club_id: str | None = None
+
+
+def public_activity_filter() -> ColumnElement[bool]:
+    """匿名可见的活动：已发布或已结束，且未删除。"""
+    return and_(live_activity(), Activity.status.in_(PUBLIC_STATUSES))
+
+
+def beijing(value: datetime) -> str:
+    """库中为不带时区的 UTC 时间，给模型看的一律转成北京时间。"""
+    return value.replace(tzinfo=UTC).astimezone(BEIJING).strftime("%Y-%m-%d %H:%M")
+
+
+def clip(text: str, limit: int) -> str:
+    text = text.strip()
+    return text if len(text) <= limit else text[:limit].rstrip() + "…"
+
+
+def _contains(text: str, words: Iterable[str]) -> bool:
+    return any(word in text for word in words)
+
+
+def _club_source(db: Session, club: Club) -> Source:
+    data = club_data(db, club)
+    meta = (
+        f"分类：{data['category']}；成立日期：{data['foundedAt']}；"
+        f"标签：{'、'.join(data['tags'])}；成员人数：{data['memberCount']}"
+    )
+    text = f"{meta}\n简介：{clip(data['description'], CLUB_DESCRIPTION_CHARS)}"
+    if data["introduction"]:
+        text += f"\n详细介绍：{clip(data['introduction'], CLUB_INTRODUCTION_CHARS)}"
+    return Source("club", club.id, plain_text(club.name), text, club.id)
+
+
+def _activity_phase(item: Activity, now: datetime) -> str:
+    """以结束时间为准：状态字段由后台任务延迟更新，不能据此判断是否已结束。"""
+    if item.end_time <= now:
+        return "已结束"
+    return "进行中" if item.start_time <= now else "未开始"
+
+
+def _activity_source(db: Session, item: Activity, names: dict[str, str], now: datetime) -> Source:
+    text = (
+        f"主办社团：{names.get(item.club_id, '')}；类型：{plain_text(item.type)}；"
+        f"地点：{plain_text(item.location)}；"
+        f"时间：{beijing(item.start_time)} 至 {beijing(item.end_time)}（北京时间）；"
+        f"状态：{_activity_phase(item, now)}；名额：{item.capacity}，"
+        f"已报名：{registration_count(db, item.id)}\n"
+        f"简介：{clip(plain_text(item.description), ACTIVITY_DESCRIPTION_CHARS)}"
+    )
+    return Source("activity", item.id, plain_text(item.title), text, item.club_id)
+
+
+def collect(
+    db: Session, question: str, club_id: str | None, now: datetime, guide: Sequence[Source] = ()
+) -> list[Source]:
+    """按确定性的关键词规则取出与问题相关的平台数据；没有触发任何规则时返回空列表。
+
+    club_id 只缩小范围。同一规则下，任何用户得到的结果相同。
+    """
+    clubs = list(db.scalars(select(Club).order_by(Club.created_at, Club.id)))
+    names = {club.id: club.name for club in clubs}
+    scope = [club for club in clubs if club.id == club_id] if club_id else clubs
+
+    by_name = [club for club in scope if club.name in question]
+    by_tag = [
+        club
+        for club in scope
+        if club not in by_name
+        and any(len(tag) >= MIN_TAG_CHARS and tag in question for tag in club.tags)
+    ]
+    by_category = [
+        club for club in scope if club not in by_name + by_tag and club.category in question
+    ]
+    mentioned = by_name + by_tag + by_category
+    club_hits = mentioned or (scope if _contains(question, CLUB_WORDS) else [])
+    # 问题点名了社团（或限定了 clubId）时，活动、公告、招新也只取这些社团的
+    focus = [club.id for club in mentioned] or ([club_id] if club_id else [])
+
+    sources = [_club_source(db, club) for club in club_hits[:CLUB_LIMIT]]
+
+    titles = db.execute(select(Activity.id, Activity.title).where(public_activity_filter())).all()
+    by_title = [row.id for row in titles if row.title and row.title in question]
+    if by_title or _contains(question, ACTIVITY_WORDS):
+        query = select(Activity).where(public_activity_filter())
+        if focus:
+            query = query.where(Activity.club_id.in_(focus))
+        if _contains(question, PAST_WORDS):
+            query = query.where(Activity.end_time <= now).order_by(
+                Activity.end_time.desc(), Activity.id
+            )
+        else:
+            query = query.where(Activity.end_time > now).order_by(Activity.start_time, Activity.id)
+        titled = []
+        if by_title:
+            titled = list(
+                db.scalars(
+                    select(Activity).where(public_activity_filter(), Activity.id.in_(by_title))
+                )
+            )
+        found = {item.id: item for item in titled}
+        # 只因标题命中而触发时，只带这几个活动，不再附带其他近期活动
+        if _contains(question, ACTIVITY_WORDS):
+            for item in db.scalars(query.limit(ACTIVITY_LIMIT)):
+                found.setdefault(item.id, item)
+        sources += [
+            _activity_source(db, item, names, now) for item in list(found.values())[:ACTIVITY_LIMIT]
+        ]
+
+    if _contains(question, NOTICE_WORDS):
+        query = select(Notice).order_by(Notice.created_at.desc(), Notice.id)
+        if focus:
+            query = query.where(Notice.club_id.in_(focus))
+        for item in db.scalars(query.limit(NOTICE_LIMIT)):
+            text = (
+                f"社团：{names.get(item.club_id, '')}；发布时间：{beijing(item.created_at)}\n"
+                f"{clip(plain_text(item.content), NOTICE_CHARS)}"
+            )
+            sources.append(Source("notice", item.id, plain_text(item.title), text, item.club_id))
+
+    if _contains(question, RECRUITMENT_WORDS):
+        query = select(Recruitment).order_by(Recruitment.created_at.desc(), Recruitment.id)
+        if focus:
+            query = query.where(Recruitment.club_id.in_(focus))
+        for item in db.scalars(query.limit(RECRUITMENT_LIMIT)):
+            text = (
+                f"社团：{names.get(item.club_id, '')}；截止日期：{item.deadline.isoformat()}\n"
+                f"{clip(plain_text(item.content), RECRUITMENT_CHARS)}"
+            )
+            sources.append(
+                Source("recruitment", item.id, plain_text(item.title), text, item.club_id)
+            )
+
+    sources += guide
+    kept, total = [], 0
+    for source in sources:
+        total += len(source.title) + len(source.text)
+        if total > TOTAL_CHARS:
+            break
+        kept.append(source)
+    return kept
+
+
+def visible_refs(db: Session, refs: Iterable[dict]) -> set[tuple[str, str]]:
+    """历史回答引用过的平台来源中，现在仍然存在且匿名可见的 (类型, id)。
+
+    用于对话历史的失效判断：来源已删除、已下架或所属社团不存在时，不能再送回模型。
+    无法识别的类型一律视为失效。
+    """
+    wanted: dict[str, set[str]] = {}
+    for ref in refs:
+        if "docId" not in ref:
+            wanted.setdefault(ref.get("type", ""), set()).add(ref.get("id", ""))
+    alive: set[tuple[str, str]] = set()
+
+    def keep(kind: str, ids: Iterable[str]) -> None:
+        alive.update((kind, item) for item in ids)
+
+    if wanted.get("club"):
+        keep("club", db.scalars(select(Club.id).where(Club.id.in_(wanted["club"]))))
+    if wanted.get("activity"):
+        keep(
+            "activity",
+            db.scalars(
+                select(Activity.id).where(
+                    public_activity_filter(), Activity.id.in_(wanted["activity"])
+                )
+            ),
+        )
+    if wanted.get("notice"):
+        keep(
+            "notice",
+            db.scalars(
+                select(Notice.id)
+                .join(Club, Club.id == Notice.club_id)
+                .where(Notice.id.in_(wanted["notice"]))
+            ),
+        )
+    if wanted.get("recruitment"):
+        keep(
+            "recruitment",
+            db.scalars(
+                select(Recruitment.id)
+                .join(Club, Club.id == Recruitment.club_id)
+                .where(Recruitment.id.in_(wanted["recruitment"]))
+            ),
+        )
+    return alive

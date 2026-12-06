@@ -16,6 +16,13 @@ __all__ = ["client", "library", "llm"]  # 复用的 fixture
 
 pytestmark = pytest.mark.mysql
 
+
+@pytest.fixture(autouse=True)
+def knowledge_base_only(monkeypatch):
+    """本文件验证审计中的知识库字段；平台数据的审计见 test_ai_platform.py。"""
+    monkeypatch.setattr("app.routes.ai.collect", lambda *args, **kwargs: [])
+
+
 MARKER = "XQZ特征字符串7713"
 URL = "/api/admin/ai/audit-logs"
 
