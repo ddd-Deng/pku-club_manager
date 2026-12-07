@@ -28,6 +28,7 @@ LLM_ENV_NAMES = frozenset(
         "LLM_MAX_TOKENS",
         "LLM_TIMEOUT_SECONDS",
         "LLM_STREAM_MAX_SECONDS",
+        "LLM_USER_DAILY_LIMIT",
     }
 )
 
