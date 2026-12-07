@@ -562,3 +562,10 @@
 - `005bfbc` 为完整问答页和浮窗增加问答范围。首条问题带上所选 `clubId`，续聊只传 `conversationId` 并沿用已保存范围。打开历史对话时恢复其范围，新建对话或切换账号后清空范围。
 - 验收步骤见 `docs/ai-smoke-test.md` 6.8–6.9，自动化结果见 `docs/test-log.md`。合并前由组员核对角色权限与对话范围，并填写人工验收结果。
 - 每日提问限额仍需确认每人和全站上限，以及停止生成后如何计数。课程站的真实模型验收仍待执行。
+
+## 查看文档正文 · 2026-12-07
+
+- 分支 `feature/ai-document-preview` 从 `feature/ai-document-search` 的 `ed00f3f` 建立。用户确认需要在检索后阅读正文。
+- `c045db1` 新增 `docs/api.md` 7.5.1 的正文接口和前端 API、mock。通过 `document_filter` 和 `chunk_filter` 校验当前权限，拼接已保存的提取文本并去掉匹配的重叠字符。权限不足、删除和未知文档返回相同错误。mock 可读预置资料以及上传的 TXT、MD。
+- `4af8fba` 在检索结果增加「查看正文」。弹窗使用纯文本显示，有加载、空正文和失败重试状态。同一或另一个标签页切换账号时清空正文与检索结果，已经发出的旧请求不能恢复旧正文。
+- 合并前人工审核 `backend/app/routes/ai.py` 的 `document_content` 与权限条件，并点检 `docs/ai-smoke-test.md` 6.10。自动化结果见 `docs/test-log.md`。
