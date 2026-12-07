@@ -442,6 +442,23 @@ def save_turn(sessions, payload: AiChatPayload, user_id, club_id, answer, refere
     return conversation_id
 
 
+@router.get("/documents")
+def browse_documents(
+    response: Response,
+    db: Db,
+    user: CurrentUser,
+    clubId: str = Query("", max_length=36),
+    page: int = Query(1, ge=1),
+    pageSize: int = Query(10, ge=1, le=100),
+):
+    if clubId:
+        require_club(db, clubId)
+    clause = document_filter(allowed_scope(db, user), clubId or None)
+    query = select(KbDocument).where(clause).order_by(KbDocument.created_at.desc(), KbDocument.id)
+    response.headers["Cache-Control"] = "private, no-store"
+    return ok(page_result(db, query, page, pageSize, lambda item: kb_document_data(db, item)))
+
+
 @router.get("/documents/search")
 def search_knowledge(
     request: Request,

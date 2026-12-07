@@ -69,6 +69,54 @@ test('retrieval follows the four visibility levels and gives admin no extra acce
   assert.deepEqual(visibleLevels(login('2024001')), ['member', 'public'])
 })
 
+test('document browsing requires login and lists only current readable metadata', () => {
+  const { call, login, mockDb } = setup()
+  const student = login('2024001')
+  const owner = login('2021002')
+  const admin = login('admin')
+  const browse = (token, params = {}) => call('GET', '/api/ai/documents', token, {}, params)
+  const ids = ({ list }) => Array.from(list, (item) => item.id)
+
+  assert.throws(() => browse(), { code: 401 })
+  assert.deepEqual(ids(browse(student)), ['kb-1'])
+  assert.deepEqual(ids(browse(admin)), ['kb-1'])
+  assert.deepEqual(ids(browse(owner)), ['kb-4', 'kb-3', 'kb-2', 'kb-1'])
+  assert.deepEqual(ids(browse(student, { clubId: 'c-1' })), ['kb-1'])
+  assert.deepEqual(ids(browse(student, { clubId: 'c-2' })), [])
+  assert.throws(() => browse(student, { clubId: 'no-such-club' }), { code: 1404 })
+  assert.equal(Object.hasOwn(browse(student).list[0], 'content'), false)
+
+  mockDb.members.push({ clubId: 'c-1', userId: 'u-student', role: 'member' })
+  assert.deepEqual(ids(browse(student)), ['kb-2', 'kb-1'])
+  mockDb.members.pop()
+  assert.deepEqual(ids(browse(student)), ['kb-1'])
+  assert.equal(mockDb.aiAuditLogs.length, 0)
+})
+
+test('document browsing orders by upload time and id, and paginates the complete match set', () => {
+  const { call, login, mockDb } = setup()
+  const token = login('2024001')
+  const initial = mockDb.kbDocuments[0]
+  const recent = '2026-01-02T00:00:00.000Z'
+  initial.uploadedAt = '2026-01-01T00:00:00.000Z'
+  mockDb.kbDocuments.push(
+    { ...initial, id: 'kb-new-b', uploadedAt: recent },
+    { ...initial, id: 'kb-new-a', uploadedAt: recent }
+  )
+  const browse = (params) => call('GET', '/api/ai/documents', token, {}, params)
+  const initialPage = browse({})
+  assert.deepEqual(Array.from(initialPage.list, (item) => item.id), ['kb-new-a', 'kb-new-b', 'kb-1'])
+  assert.deepEqual([initialPage.page, initialPage.pageSize, initialPage.total], [1, 10, 3])
+  const secondPage = browse({ page: '2', pageSize: '2' })
+  assert.deepEqual(Array.from(secondPage.list, (item) => item.id), ['kb-1'])
+  assert.deepEqual([secondPage.page, secondPage.pageSize, secondPage.total], [2, 2, 3])
+  assert.equal(browse({ pageSize: 100 }).pageSize, 100)
+  assert.equal(browse({ page: 4, pageSize: 2 }).list.length, 0)
+  assert.throws(() => browse({ pageSize: 101 }), { code: 1003 })
+  assert.throws(() => browse({ page: 0 }), { code: 1003 })
+  assert.throws(() => browse({ page: 1.5 }), { code: 1003 })
+})
+
 test('document search puts title matches first and scopes body matches to visible documents', () => {
   const { call, login, mockDb } = setup()
   const student = login('2024001')

@@ -26,19 +26,20 @@ class NoDatabaseSessions:
         yield Session()
 
 
-def test_openapi_has_exactly_57_operations():
+def test_openapi_has_exactly_58_operations():
     schema = create_app().openapi()
     assert (
         sum(
             len(set(value) & {"get", "post", "put", "delete"}) for value in schema["paths"].values()
         )
-        == 57
+        == 58
     )
     assert "/api/clubs/{club_id}/recruitments" in schema["paths"]
     assert "/api/admin/clubs/{club_id}/president" in schema["paths"]
     assert "/api/venue-reservations" in schema["paths"]
     assert "/api/ai/chat" in schema["paths"]
     assert "/api/ai/chat/stream" in schema["paths"]
+    assert set(schema["paths"]["/api/ai/documents"]) == {"get"}
     assert set(schema["paths"]["/api/ai/documents/{document_id}/content"]) == {"get"}
     assert set(schema["paths"]["/api/admin/ai/audit-logs"]) == {"get"}
     assert "/api/kb/documents/{document_id}" in schema["paths"]
@@ -56,6 +57,7 @@ def test_http_envelopes_validation_and_cors_without_database():
         assert hello["data"]["serverTime"].endswith("Z")
         assert len(client.get("/api/clubs/categories").json()["data"]) == 4
         assert client.get("/api/user/profile").status_code == 401
+        assert client.get("/api/ai/documents").status_code == 401
         assert client.get("/api/ai/documents/missing/content").status_code == 401
         invalid = client.post("/api/auth/login", json={"account": "", "password": "SECRET"})
         assert invalid.json()["code"] == 1003 and "SECRET" not in invalid.text

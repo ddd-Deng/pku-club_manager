@@ -8,7 +8,8 @@ import type {
   AiStreamHandlers,
   AiStreamStatus,
   KbDocument,
-  KbDocumentContent
+  KbDocumentContent,
+  KbDocumentQuery
 } from '@/types/ai'
 import type { PageQuery, PageResult } from '@/types/common'
 
@@ -84,6 +85,16 @@ export async function chatStream(
   if (outcome.error) throw outcome.error
   if (!outcome.done) throw new ApiError(-1, '网络异常，连接已中断')
   return outcome.done
+}
+
+/** 浏览当前账号有权阅读的知识库文档 */
+export function getReadableDocuments(query: KbDocumentQuery = {}): Promise<PageResult<KbDocument>> {
+  return request<PageResult<KbDocument>>({
+    method: 'GET',
+    url: '/api/ai/documents',
+    params: { ...query },
+    silent: true
+  })
 }
 
 /** 社团文档检索 */

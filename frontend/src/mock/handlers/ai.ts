@@ -348,6 +348,28 @@ mockRoute('POST', '/api/ai/chat/stream', (ctx): AiChatResult | MockStreamPlan =>
   }
 })
 
+mockRoute('GET', '/api/ai/documents', (ctx) => {
+  const user = requireAuth(ctx)
+  const clubId = readString(ctx.params, 'clubId')
+  const page = Number(ctx.params.page ?? 1)
+  const pageSize = Number(ctx.params.pageSize ?? 10)
+  if (
+    clubId.length > 36 ||
+    !Number.isInteger(page) ||
+    page < 1 ||
+    !Number.isInteger(pageSize) ||
+    pageSize < 1 ||
+    pageSize > 100
+  ) {
+    throw new MockError(1003, '请求参数不完整、格式错误或超出允许范围')
+  }
+  if (clubId) requireClub(clubId)
+  const list = retrievable(user, clubId).sort(
+    (a, b) => b.uploadedAt.localeCompare(a.uploadedAt) || a.id.localeCompare(b.id)
+  )
+  return paginate(list, page, pageSize)
+})
+
 mockRoute('GET', '/api/ai/documents/search', (ctx) => {
   const user = requireAuth(ctx)
   const keyword = readString(ctx.params, 'keyword').toLowerCase()
