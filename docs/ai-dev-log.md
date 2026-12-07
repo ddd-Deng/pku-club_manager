@@ -569,3 +569,10 @@
 - `c045db1` 新增 `docs/api.md` 7.5.1 的正文接口和前端 API、mock。通过 `document_filter` 和 `chunk_filter` 校验当前权限，拼接已保存的提取文本并去掉匹配的重叠字符。权限不足、删除和未知文档返回相同错误。mock 可读预置资料以及上传的 TXT、MD。
 - `4af8fba` 在检索结果增加「查看正文」。弹窗使用纯文本显示，有加载、空正文和失败重试状态。同一或另一个标签页切换账号时清空正文与检索结果，已经发出的旧请求不能恢复旧正文。
 - 合并前人工审核 `backend/app/routes/ai.py` 的 `document_content` 与权限条件，并点检 `docs/ai-smoke-test.md` 6.10。自动化结果见 `docs/test-log.md`。
+
+## 浏览可读文档 · 2026-12-07
+
+- 分支 `feature/ai-document-browse` 基于 `feature/ai-document-preview` 的 `5fdbaad`。用户需要直接浏览文档并保留关键词检索。
+- `fe3d7fb` 新增可读文档分页接口、前端 API 和 mock。列表按与检索相同的权限过滤，支持按社团缩小范围，每页默认 10 条。返回文档元数据，查看时再请求正文。
+- `3d52833` 默认展示可读文档，并在检索后提供「浏览文档」按钮。更换社团时立即更新列表或按原关键词检索。保留正文入口、失败重试和会话切换时清空旧数据的行为。
+- 合并前核对 `backend/app/routes/ai.py` 的 `browse_documents` 权限与 `docs/ai-smoke-test.md` 6.11。自动化结果见 `docs/test-log.md`。
