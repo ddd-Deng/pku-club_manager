@@ -1,27 +1,31 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
-import {
-  clearSearchHistory,
-  deleteSearchHistory,
-  getSearchHistory,
-  search
-} from '@/api/search'
+import { clearSearchHistory, deleteSearchHistory, getSearchHistory, search } from '@/api/search'
 import SearchBar from '@/components/SearchBar.vue'
 import StateBlock from '@/components/StateBlock.vue'
 import type { SearchHistoryItem, SearchHit, SearchHitType } from '@/types/search'
 import type { PageResult } from '@/types/common'
-import { DEFAULT_PAGE_SIZE } from '@/utils/constants'
+import {
+  ACTIVITY_TYPES,
+  CLUB_CATEGORIES,
+  DEFAULT_PAGE_SIZE,
+  TOKEN_STORAGE_KEY
+} from '@/utils/constants'
 import { useUserStore } from '@/stores/user'
+import { getToken } from '@/utils/storage'
 
 const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
 
 const keyword = ref('')
+const submittedKeyword = ref('')
 const type = ref<SearchHitType | ''>('')
+const category = ref('')
+const activityType = ref('')
 const dateRange = ref<[string, string] | null>(null)
 const page = ref(1)
 const pageSize = ref(DEFAULT_PAGE_SIZE)
@@ -29,6 +33,8 @@ const result = ref<PageResult<SearchHit> | null>(null)
 const loading = ref(false)
 const errorMessage = ref('')
 const hasSearched = ref(false)
+let searchRequest = 0
+let historyRequest = 0
 
 // 搜索历史
 const history = ref<SearchHistoryItem[]>([])
@@ -40,54 +46,60 @@ const typeFilters: { label: string; value: SearchHitType | '' }[] = [
 ]
 
 async function doSearch(): Promise<void> {
-  if (!keyword.value.trim()) {
-    // 搜索词为空时不清空已有结果、不隐藏筛选按钮
+  if (!submittedKeyword.value) return
+  const request = ++searchRequest
+  const token = userStore.token
+  hasSearched.value = true
+  if (token !== getToken()) {
+    loading.value = false
+    errorMessage.value = '登录状态已在其他页面更改，请刷新后重试'
     return
   }
-  hasSearched.value = true
   loading.value = true
   errorMessage.value = ''
   try {
-    result.value = await search({
-      keyword: keyword.value.trim(),
+    const found = await search({
+      keyword: submittedKeyword.value,
       type: type.value || undefined,
+      category: category.value || undefined,
+      activityType: activityType.value || undefined,
       startDate: dateRange.value?.[0],
       endDate: dateRange.value?.[1],
       page: page.value,
       pageSize: pageSize.value
     })
-    // 搜索成功后刷新历史列表
-    if (userStore.isLoggedIn) {
+    if (request !== searchRequest) return
+    result.value = found
+    if (token && token === userStore.token) {
       void loadHistory()
     }
   } catch (error) {
-    errorMessage.value = error instanceof Error ? error.message : '搜索失败'
+    if (request === searchRequest) {
+      errorMessage.value = error instanceof Error ? error.message : '搜索失败'
+    }
   } finally {
-    loading.value = false
+    if (request === searchRequest) loading.value = false
   }
 }
 
 function handleSearch(value: string): void {
-  keyword.value = value
-  page.value = 1
-  // 同步 URL query，方便分享 / 刷新
+  if (value === submittedKeyword.value) {
+    page.value = 1
+    void doSearch()
+    return
+  }
   void router.replace({ path: '/search', query: value ? { keyword: value } : {} })
-  void doSearch()
 }
 
 function handleTypeChange(): void {
-  // 切换到非"活动"类型时清除时间筛选
   if (type.value !== 'activity') {
     dateRange.value = null
+    activityType.value = ''
   }
-  page.value = 1
-  // 没有关键词时不触发搜索，避免清空已有结果
-  if (keyword.value.trim()) {
-    void doSearch()
-  }
+  handleFilterChange()
 }
 
-function handleDateRangeChange(): void {
+function handleFilterChange(): void {
   page.value = 1
   void doSearch()
 }
@@ -108,12 +120,14 @@ function gotoDetail(hit: SearchHit): void {
 /* ---------------- 搜索历史 ---------------- */
 
 async function loadHistory(): Promise<void> {
-  if (!userStore.isLoggedIn) {
-    history.value = []
-    return
-  }
+  const request = ++historyRequest
+  const token = userStore.token
+  if (!token || token !== getToken()) return
   try {
-    history.value = await getSearchHistory()
+    const items = await getSearchHistory()
+    if (request === historyRequest && token === userStore.token && token === getToken()) {
+      history.value = items
+    }
   } catch {
     // 历史加载失败不影响主流程
   }
@@ -121,21 +135,22 @@ async function loadHistory(): Promise<void> {
 
 function searchFromHistory(kw: string): void {
   keyword.value = kw
-  page.value = 1
-  void router.replace({ path: '/search', query: { keyword: kw } })
-  void doSearch()
+  handleSearch(kw)
 }
 
 async function deleteHistoryItem(item: SearchHistoryItem): Promise<void> {
+  const token = userStore.token
+  if (!token || token !== getToken()) return
   try {
     await deleteSearchHistory(item.id)
-    history.value = history.value.filter((h) => h.id !== item.id)
+    if (token === userStore.token) void loadHistory()
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '删除失败')
   }
 }
 
 async function clearAllHistory(): Promise<void> {
+  const token = userStore.token
   try {
     await ElMessageBox.confirm('确定清空全部搜索历史吗？', '提示', {
       type: 'warning',
@@ -145,10 +160,13 @@ async function clearAllHistory(): Promise<void> {
   } catch {
     return // 用户取消
   }
+  if (!token || token !== userStore.token || token !== getToken()) return
   try {
     await clearSearchHistory()
-    history.value = []
-    ElMessage.success('已清空搜索历史')
+    if (token === userStore.token) {
+      void loadHistory()
+      ElMessage.success('已清空搜索历史')
+    }
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '清空失败')
   }
@@ -158,18 +176,46 @@ async function clearAllHistory(): Promise<void> {
 watch(
   () => route.query.keyword,
   (val) => {
-    const kw = typeof val === 'string' ? val : ''
-    if (kw !== keyword.value) {
-      keyword.value = kw
-      page.value = 1
+    const kw = typeof val === 'string' ? val.trim() : ''
+    keyword.value = kw
+    submittedKeyword.value = kw
+    page.value = 1
+    if (kw) {
       void doSearch()
+    } else {
+      searchRequest += 1
+      hasSearched.value = false
+      loading.value = false
+      errorMessage.value = ''
+      result.value = null
     }
   },
   { immediate: true }
 )
 
-onMounted(loadHistory)
-watch(() => userStore.isLoggedIn, loadHistory)
+function handleStorageChange(event: StorageEvent): void {
+  if (
+    event.storageArea === localStorage &&
+    (event.key === TOKEN_STORAGE_KEY || event.key === null) &&
+    userStore.token !== getToken()
+  ) {
+    historyRequest += 1
+    history.value = []
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('storage', handleStorageChange)
+  void loadHistory()
+})
+onBeforeUnmount(() => window.removeEventListener('storage', handleStorageChange))
+watch(
+  () => userStore.token,
+  () => {
+    history.value = []
+    void loadHistory()
+  }
+)
 </script>
 
 <template>
@@ -179,7 +225,7 @@ watch(() => userStore.isLoggedIn, loadHistory)
     <SearchBar
       v-model="keyword"
       class="search-view__bar"
-      placeholder="搜索社团名称或关键词"
+      placeholder="搜索社团或活动"
       @search="handleSearch"
     />
 
@@ -187,17 +233,15 @@ watch(() => userStore.isLoggedIn, loadHistory)
     <div v-if="history.length > 0" class="search-history">
       <div class="search-history__header">
         <span class="search-history__title">搜索历史</span>
-        <button class="search-history__clear" type="button" @click="clearAllHistory">
-          清空
-        </button>
+        <button class="search-history__clear" type="button" @click="clearAllHistory">清空</button>
       </div>
       <div class="search-history__tags">
-        <span
-          v-for="item in history"
-          :key="item.id"
-          class="search-history__tag"
-        >
-          <button class="search-history__tag-text" type="button" @click="searchFromHistory(item.keyword)">
+        <span v-for="item in history" :key="item.id" class="search-history__tag">
+          <button
+            class="search-history__tag-text"
+            type="button"
+            @click="searchFromHistory(item.keyword)"
+          >
             {{ item.keyword }}
           </button>
           <button
@@ -229,7 +273,29 @@ watch(() => userStore.isLoggedIn, loadHistory)
         {{ filter.label }}
       </button>
 
-      <!-- 时间筛选：仅在选"活动"时显示 -->
+      <el-select
+        v-model="category"
+        class="search-view__select"
+        aria-label="社团分类"
+        placeholder="全部分类"
+        clearable
+        @change="handleFilterChange"
+      >
+        <el-option v-for="item in CLUB_CATEGORIES" :key="item" :label="item" :value="item" />
+      </el-select>
+
+      <el-select
+        v-if="type === 'activity'"
+        v-model="activityType"
+        class="search-view__select"
+        aria-label="活动类型"
+        placeholder="全部活动类型"
+        clearable
+        @change="handleFilterChange"
+      >
+        <el-option v-for="item in ACTIVITY_TYPES" :key="item" :label="item" :value="item" />
+      </el-select>
+
       <el-date-picker
         v-if="type === 'activity'"
         v-model="dateRange"
@@ -241,7 +307,7 @@ watch(() => userStore.isLoggedIn, loadHistory)
         value-format="YYYY-MM-DD"
         size="default"
         clearable
-        @change="handleDateRangeChange"
+        @change="handleFilterChange"
       />
     </div>
 
@@ -401,8 +467,12 @@ watch(() => userStore.isLoggedIn, loadHistory)
   border-color: var(--app-color-primary);
 }
 
+.search-view__select {
+  width: 160px;
+}
+
 .search-view__date-range {
-  margin-left: 8px;
+  max-width: 100%;
 }
 
 .search-view__list {
@@ -420,7 +490,9 @@ watch(() => userStore.isLoggedIn, loadHistory)
   border: 1px solid var(--app-color-border);
   border-radius: 8px;
   cursor: pointer;
-  transition: box-shadow 0.2s, border-color 0.2s;
+  transition:
+    box-shadow 0.2s,
+    border-color 0.2s;
 }
 
 .search-hit:hover {

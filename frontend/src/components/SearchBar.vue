@@ -27,6 +27,7 @@ function handleClear(): void {
     v-model="model"
     class="search-bar"
     :placeholder="placeholder"
+    :maxlength="200"
     size="large"
     clearable
     :prefix-icon="Search"

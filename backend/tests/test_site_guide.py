@@ -51,7 +51,7 @@ def test_at_most_two_sections_ordered_by_number_of_matching_keywords():
 
 def test_guide_does_not_describe_features_that_do_not_exist():
     text = "".join(BODY.values())
-    for missing in ("忘记密码", "找回密码", "邮件找回", "站内搜索", "标记已读", "全部已读"):
+    for missing in ("忘记密码", "找回密码", "邮件找回", "标记已读", "全部已读"):
         assert missing not in text
 
 

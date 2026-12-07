@@ -12,6 +12,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
 )
+from sqlalchemy.dialects.mysql import DATETIME, VARCHAR
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from app.common import new_id, utcnow
@@ -153,6 +154,22 @@ class Notification(Record, Base):
     content: Mapped[str] = mapped_column(Text)
     read: Mapped[bool] = mapped_column(default=False)
     link: Mapped[str] = mapped_column(String(300))
+
+
+class SearchHistory(Base):
+    __tablename__ = "search_history"
+    __table_args__ = (
+        UniqueConstraint("user_id", "keyword", name="uq_search_history_user_keyword"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    keyword: Mapped[str] = mapped_column(
+        String(200).with_variant(VARCHAR(200, collation="utf8mb4_bin"), "mysql")
+    )
+    searched_at: Mapped[datetime] = mapped_column(
+        DateTime().with_variant(DATETIME(fsp=6), "mysql"), default=utcnow
+    )
 
 
 class Venue(Record, Base):

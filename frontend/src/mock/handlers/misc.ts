@@ -1,15 +1,23 @@
 import type { HelloResult } from '@/types/common'
-import type { SearchHit } from '@/types/search'
+import type { SearchHistoryItem, SearchHit } from '@/types/search'
 import type { VenueReservation } from '@/types/venue'
+import {
+  ACTIVITY_TYPES,
+  CLUB_CATEGORIES,
+  PUBLIC_ACTIVITY_STATUSES,
+  SEARCH_HISTORY_STORAGE_KEY
+} from '@/utils/constants'
 
 import { mockDb } from '../db'
-import { MockError, mockRoute, paginate, readString, requireAuth, requireRole } from '../registry'
-import { SEARCH_HISTORY_STORAGE_KEY } from '@/utils/constants'
-
-/** 将搜索历史同步写入 localStorage */
-function saveSearchHistory(): void {
-  localStorage.setItem(SEARCH_HISTORY_STORAGE_KEY, JSON.stringify(mockDb.searchHistory))
-}
+import {
+  MockError,
+  mockRoute,
+  optionalAuth,
+  paginate,
+  readString,
+  requireAuth,
+  requireRole
+} from '../registry'
 
 /* ---------------- 连通性测试 ---------------- */
 
@@ -138,16 +146,69 @@ mockRoute('PUT', '/api/venue-reservations/:id', (ctx) => {
 
 /* ---------------- 搜索与历史 ---------------- */
 
-mockRoute('GET', '/api/search', (ctx) => {
-  const keyword = readString(ctx.params, 'keyword').toLowerCase()
-  if (!keyword) {
-    throw new MockError(1003, '请输入搜索关键词')
+const BEIJING_OFFSET_MS = 8 * 60 * 60 * 1000
+
+function searchHistoryKey(userId: string): string {
+  return `${SEARCH_HISTORY_STORAGE_KEY}:${userId}`
+}
+
+function loadSearchHistory(userId: string): SearchHistoryItem[] {
+  const stored = localStorage.getItem(searchHistoryKey(userId))
+  try {
+    const parsed = JSON.parse(stored ?? '[]') as unknown
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
   }
+}
+
+function saveSearchHistory(userId: string, history: SearchHistoryItem[]): void {
+  localStorage.setItem(searchHistoryKey(userId), JSON.stringify(history))
+}
+
+function isDate(value: string): boolean {
+  const parsed = new Date(`${value}T00:00:00Z`)
+  return (
+    /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    !Number.isNaN(parsed.valueOf()) &&
+    parsed.toISOString().slice(0, 10) === value
+  )
+}
+
+mockRoute('GET', '/api/search', (ctx) => {
+  const rawKeyword = readString(ctx.params, 'keyword')
+  const keyword = rawKeyword.toLowerCase()
   const type = readString(ctx.params, 'type')
   const category = readString(ctx.params, 'category')
   const activityType = readString(ctx.params, 'activityType')
   const startDate = readString(ctx.params, 'startDate')
   const endDate = readString(ctx.params, 'endDate')
+  const page = Number(ctx.params.page ?? 1)
+  const pageSize = Number(ctx.params.pageSize ?? 10)
+  if (!keyword || rawKeyword.length > 200) throw new MockError(1003, '请输入不超过 200 字的关键词')
+  if (type && type !== 'club' && type !== 'activity') throw new MockError(1003, '搜索类型不合法')
+  if (category && category !== '全部类型' && !CLUB_CATEGORIES.some((item) => item === category)) {
+    throw new MockError(1003, '社团分类不合法')
+  }
+  if (activityType && !ACTIVITY_TYPES.some((item) => item === activityType)) {
+    throw new MockError(1003, '活动类型不合法')
+  }
+  if (
+    (startDate && !isDate(startDate)) ||
+    (endDate && !isDate(endDate)) ||
+    (startDate && endDate && startDate > endDate)
+  ) {
+    throw new MockError(1003, '活动日期范围不合法')
+  }
+  if (
+    !Number.isInteger(page) ||
+    page < 1 ||
+    !Number.isInteger(pageSize) ||
+    pageSize < 1 ||
+    pageSize > 100
+  ) {
+    throw new MockError(1003, '分页参数不合法')
+  }
 
   const hits: SearchHit[] = []
   if (type !== 'activity') {
@@ -167,14 +228,18 @@ mockRoute('GET', '/api/search', (ctx) => {
   if (type !== 'club') {
     mockDb.activities
       .filter((activity) => {
-        if (activity.status !== 'published' && activity.status !== 'finished') return false
+        if (!PUBLIC_ACTIVITY_STATUSES.includes(activity.status)) return false
         const hitKeyword =
           activity.title.toLowerCase().includes(keyword) ||
           activity.description.toLowerCase().includes(keyword)
         const hitType = !activityType || activity.type === activityType
-        const day = activity.startTime.slice(0, 10)
+        const club = mockDb.clubs.find((item) => item.id === activity.clubId)
+        const hitCategory = !category || category === '全部类型' || club?.category === category
+        const day = new Date(Date.parse(activity.startTime) + BEIJING_OFFSET_MS)
+          .toISOString()
+          .slice(0, 10)
         const hitDate = (!startDate || day >= startDate) && (!endDate || day <= endDate)
-        return hitKeyword && hitType && hitDate
+        return hitKeyword && hitType && hitCategory && hitDate
       })
       .forEach((activity) => {
         hits.push({
@@ -186,41 +251,47 @@ mockRoute('GET', '/api/search', (ctx) => {
       })
   }
 
-  // 记录搜索历史（去重，保留最近一次时间）
-  const rawKeyword = readString(ctx.params, 'keyword')
-  const existed = mockDb.searchHistory.find((item) => item.keyword === rawKeyword)
-  if (existed) {
-    existed.searchedAt = new Date().toISOString()
-  } else {
-    mockDb.searchHistory.unshift({
-      id: `sh-${Date.now()}`,
+  const user = optionalAuth(ctx)
+  if (user) {
+    const history = loadSearchHistory(user.id)
+    const index = history.findIndex((item) => item.keyword === rawKeyword)
+    const previous = index >= 0 ? history.splice(index, 1)[0] : undefined
+    history.unshift({
+      id: previous?.id ?? crypto.randomUUID(),
       keyword: rawKeyword,
       searchedAt: new Date().toISOString()
     })
+    saveSearchHistory(user.id, history)
   }
-  saveSearchHistory()
-  return paginate(hits, ctx.params.page, ctx.params.pageSize)
+  hits.sort(
+    (a, b) =>
+      Number(a.type === 'activity') - Number(b.type === 'activity') || a.id.localeCompare(b.id)
+  )
+  return paginate(hits, page, pageSize)
 })
 
 mockRoute('GET', '/api/search/history', (ctx) => {
-  requireAuth(ctx)
-  return [...mockDb.searchHistory].sort((a, b) => b.searchedAt.localeCompare(a.searchedAt))
+  const user = requireAuth(ctx)
+  const limit = Number(ctx.params.limit ?? 10)
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100)
+    throw new MockError(1003, '搜索历史条数不合法')
+  return loadSearchHistory(user.id).slice(0, limit)
 })
 
 mockRoute('DELETE', '/api/search/history/:id', (ctx) => {
-  requireAuth(ctx)
-  const index = mockDb.searchHistory.findIndex((item) => item.id === ctx.pathParams.id)
+  const user = requireAuth(ctx)
+  const history = loadSearchHistory(user.id)
+  const index = history.findIndex((item) => item.id === ctx.pathParams.id)
   if (index === -1) {
     throw new MockError(1404, '历史记录不存在')
   }
-  mockDb.searchHistory.splice(index, 1)
-  saveSearchHistory()
+  history.splice(index, 1)
+  saveSearchHistory(user.id, history)
   return null
 })
 
 mockRoute('DELETE', '/api/search/history', (ctx) => {
-  requireAuth(ctx)
-  mockDb.searchHistory = []
-  saveSearchHistory()
+  const user = requireAuth(ctx)
+  localStorage.removeItem(searchHistoryKey(user.id))
   return null
 })

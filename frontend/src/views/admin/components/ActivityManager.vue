@@ -12,13 +12,11 @@ import {
 } from '@/api/activity'
 import StateBlock from '@/components/StateBlock.vue'
 import type { Activity, ActivityPayload, ActivityStatus } from '@/types/activity'
-import { ACTIVITY_STATUS_LABELS } from '@/utils/constants'
+import { ACTIVITY_STATUS_LABELS, ACTIVITY_TYPES } from '@/utils/constants'
 import { formatDateTime } from '@/utils/format'
 
 /** 后台「活动管理」分区：活动状态机见设计文档 §5，按钮按状态渲染（策略） */
 const props = defineProps<{ clubId: string }>()
-
-const ACTIVITY_TYPES = ['讲座', '比赛', '演出', '实践', '志愿活动']
 
 const loading = ref(false)
 const errorMessage = ref('')
