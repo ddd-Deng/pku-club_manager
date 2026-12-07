@@ -28,11 +28,9 @@ const MIN_DELAY = 200
 const MAX_DELAY = 500
 
 /** 模拟网络延迟，方便演示加载态 */
-function delay(): Promise<void> {
+function delay(signal?: AbortSignal): Promise<void> {
   const ms = MIN_DELAY + Math.random() * (MAX_DELAY - MIN_DELAY)
-  return new Promise((resolve) => {
-    setTimeout(resolve, ms)
-  })
+  return pause(ms, signal)
 }
 
 /**
@@ -106,8 +104,9 @@ export async function dispatchMockStream(
   onEvent: (event: string, data: unknown) => void,
   signal?: AbortSignal
 ): Promise<ApiResponse<unknown> | null> {
-  await delay()
   const matched = findRoute(options.method, options.url)
+  const ctx = buildContext(options, matched?.pathParams ?? {})
+  await delay(signal)
   if (!matched) {
     return {
       code: -1,
@@ -117,7 +116,7 @@ export async function dispatchMockStream(
   }
   let result: unknown
   try {
-    result = await matched.handler(buildContext(options, matched.pathParams))
+    result = await matched.handler(ctx)
   } catch (error) {
     if (error instanceof MockError) return { code: error.code, message: error.message, data: null }
     throw error

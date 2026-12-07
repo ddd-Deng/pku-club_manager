@@ -27,7 +27,7 @@ from app.models import AiConversation, AiMessage, KbChunk, KbDocument
 from app.permissions import Scope, allowed_scope, chunk_filter, document_filter, require_club
 from app.platform_data import Source, collect, visible_refs
 from app.prompts import NO_HIT_ANSWER, build_messages, is_no_hit_answer, split_citation
-from app.retrieval import Chunk, retrieve, search_documents
+from app.retrieval import Chunk, retrieve, retrieve_document, search_documents
 from app.schemas import AiChatPayload
 from app.security import CurrentUser, Db, authenticate
 from app.serializers import conversation_data, kb_document_data, message_data, public_references
@@ -203,6 +203,20 @@ def prepare_chat(request: Request, payload: AiChatPayload) -> ChatPlan:
             club_id = conversation.club_id
         if club_id:
             require_club(db, club_id)
+        scope = allowed_scope(db, user)
+        chunks = (
+            retrieve_document(
+                db,
+                scope,
+                question,
+                payload.document_id,
+                club_id,
+                settings.kb_top_k,
+                settings.kb_min_score,
+            )
+            if payload.document_id
+            else None
+        )
         if not llm.enabled:
             audit.record(
                 sessions,
@@ -216,7 +230,6 @@ def prepare_chat(request: Request, payload: AiChatPayload) -> ChatPlan:
                 latency_ms=audit.elapsed_ms(started),
             )
             fail(5000, NOT_ENABLED, 503)
-        scope = allowed_scope(db, user)
         usable = (
             usable_messages(db, scope, payload.conversation_id) if payload.conversation_id else []
         )
@@ -226,7 +239,8 @@ def prepare_chat(request: Request, payload: AiChatPayload) -> ChatPlan:
         query = followup_query(
             question, previous_sourced_question(usable), settings.kb_followup_max_chars
         )
-        chunks = retrieve(db, scope, query, club_id, settings.kb_top_k, settings.kb_min_score)
+        if chunks is None:
+            chunks = retrieve(db, scope, query, club_id, settings.kb_top_k, settings.kb_min_score)
         now = utcnow()
         # 平台数据不接收用户：任何角色得到的结果相同
         sources = collect(db, query, club_id, now)

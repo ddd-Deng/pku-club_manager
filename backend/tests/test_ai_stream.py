@@ -11,11 +11,12 @@ from threading import Event
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
+from app.common import utcnow
 from app.config import Settings
 from app.main import create_app
-from app.models import AiAuditLog, AiConversation, AiMessage, KbDocument, Member
+from app.models import AiAuditLog, AiConversation, AiMessage, KbChunk, KbDocument, Member
 from tests.conftest import headers
 from tests.fake_llm import FakeLLM, mock_client
 from tests.kb_data import add_document
@@ -690,3 +691,112 @@ def test_full_stream_driven_directly_ends_with_done_and_one_audit(client, sessio
     text = b"".join(m.get("body", b"") for m in sent).decode()
     assert text.rstrip().endswith("}") and "event: done" in text
     assert [row.status for row in audits(sessions)] == ["ok"] and counts(sessions) == (1, 2)
+
+
+def attachment_answer(response):
+    if response.headers["content-type"].startswith("text/event-stream"):
+        assert response.status_code == 200
+        return final(events_of(response))
+    return expect_json(response, 200, 0)["data"]
+
+
+@pytest.mark.parametrize("path", ["/api/ai/chat", URL], ids=["chat", "stream"])
+def test_attached_document_falls_back_to_ordered_visible_opening_chunks(
+    client, sessions, llm, tokens, path
+):
+    with sessions.begin() as db:
+        add_document(db, "attached", "FALLBACK-0")
+        db.add_all(
+            KbChunk(
+                document_id="attached",
+                club_id="c-1",
+                visibility="manager" if index == 1 else "public",
+                chunk_index=index,
+                content=f"FALLBACK-{index}",
+            )
+            for index in reversed(range(1, 8))
+        )
+
+    attached = post(client, tokens["student"], "全文概览", path, documentId="attached")
+    result = attachment_answer(attached)
+    prompt = llm.calls[-1][-1]["content"]
+    positions = [prompt.index(f"FALLBACK-{index}") for index in (0, 2, 3, 4, 5)]
+    assert positions == sorted(positions)
+    assert all(
+        mark not in prompt for mark in ("FALLBACK-1", "FALLBACK-6", "FALLBACK-7", "OPEN-MARK")
+    )
+    assert [ref["docId"] for ref in result["references"]] == ["attached"]
+
+    ordinary = post(client, tokens["student"], path=path, conversationId=result["conversationId"])
+    assert [ref["docId"] for ref in attachment_answer(ordinary)["references"]] == ["open"]
+    assert "OPEN-MARK" in llm.calls[-1][-1]["content"]
+    assert counts(sessions) == (1, 4)
+
+
+@pytest.mark.parametrize("path", ["/api/ai/chat", URL], ids=["chat", "stream"])
+def test_attached_document_prefers_relevant_deep_chunks(client, sessions, llm, tokens, path):
+    with sessions.begin() as db:
+        add_document(db, "elsewhere", "赤道转台编码器校准标准 UNSELECTED-MARK")
+        db.add(
+            KbChunk(
+                document_id="open",
+                club_id="c-1",
+                visibility="public",
+                chunk_index=18,
+                content="赤道转台编码器校准标准 DEEP-MARK",
+            )
+        )
+    response = post(client, tokens["student"], "赤道转台编码器校准标准", path, documentId="open")
+    assert [ref["docId"] for ref in attachment_answer(response)["references"]] == ["open"]
+    prompt = llm.calls[-1][-1]["content"]
+    assert "DEEP-MARK" in prompt
+    assert "OPEN-MARK" not in prompt and "UNSELECTED-MARK" not in prompt
+
+
+@pytest.mark.parametrize("path", ["/api/ai/chat", URL], ids=["chat", "stream"])
+def test_attachment_scope_missing_deleted_and_empty_return_json_without_saving(
+    client, sessions, llm, tokens, path
+):
+    with sessions.begin() as db:
+        add_document(db, "removed", "已删除正文")
+        add_document(db, "empty", "原本的正文")
+        db.get(KbDocument, "removed").deleted_at = utcnow()
+        db.execute(delete(KbChunk).where(KbChunk.document_id == "empty"))
+
+    expected = {"code": 1404, "message": "文档不存在或不可查看", "data": None}
+    for role, document_id, scope in (
+        ("student", "missing", {}),
+        ("student", "inner", {}),
+        ("admin", "boss", {}),
+        ("owner", "removed", {}),
+        ("student", "open", {"clubId": "c-2"}),
+    ):
+        response = post(client, tokens[role], path=path, documentId=document_id, **scope)
+        assert expect_json(response, 200, 1404) == expected
+
+    response = post(client, tokens["student"], path=path, documentId="empty")
+    assert expect_json(response, 200, 1003)["message"] == "这份文档没有可用于问答的文字"
+    assert not llm.calls and counts(sessions) == (0, 0)
+
+
+@pytest.mark.parametrize("path", ["/api/ai/chat", URL], ids=["chat", "stream"])
+def test_attachment_rechecks_membership_and_inherits_conversation_scope(
+    client, sessions, llm, tokens, path
+):
+    with sessions.begin() as db:
+        db.add(Member(id="attached-member", club_id="c-1", user_id="u-student", role="member"))
+        add_document(db, "open-b", "其他社团的公开资料", club_id="c-2")
+
+    student = tokens["student"]
+    initial = post(client, student, path=path, documentId="inner", clubId="c-1")
+    conversation_id = attachment_answer(initial)["conversationId"]
+    assert "MEMBER-MARK" in llm.calls[-1][-1]["content"]
+    with sessions.begin() as db:
+        db.delete(db.get(Member, "attached-member"))
+
+    for document_id in ("inner", "open-b"):
+        response = post(
+            client, student, path=path, documentId=document_id, conversationId=conversation_id
+        )
+        assert expect_json(response, 200, 1404)["message"] == "文档不存在或不可查看"
+    assert len(llm.calls) == 1 and counts(sessions) == (1, 2)

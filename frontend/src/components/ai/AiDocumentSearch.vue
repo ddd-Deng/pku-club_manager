@@ -1,8 +1,10 @@
 <script setup lang="ts">
+import { ElMessage } from 'element-plus'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import { getReadableDocuments, searchDocuments } from '@/api/ai'
 import StateBlock from '@/components/StateBlock.vue'
+import { useAiChatStore } from '@/stores/aiChat'
 import { useUserStore } from '@/stores/user'
 import type { AiSearchQuery, KbDocument } from '@/types/ai'
 import { KB_VISIBILITY_LABELS, TOKEN_STORAGE_KEY } from '@/utils/constants'
@@ -14,12 +16,14 @@ import AiDocumentContentDialog from './AiDocumentContentDialog.vue'
 
 const KEYWORD_MAX_LENGTH = 200
 const PAGE_SIZE = 10
+const emit = defineEmits<{ attached: [] }>()
 
 type DocumentRequest =
   | { kind: 'browse'; params: { clubId?: string; page: number; pageSize: number } }
   | { kind: 'search'; params: AiSearchQuery }
 
 const user = useUserStore()
+const chat = useAiChatStore()
 const keyword = ref('')
 const clubId = ref('')
 const loading = ref(false)
@@ -30,6 +34,7 @@ const lastQuery = ref<DocumentRequest>()
 const selectedDocument = ref<KbDocument>()
 const sessionChanged = ref(false)
 const searching = computed(() => loading.value && lastQuery.value?.kind === 'search')
+const attachmentAction = computed(() => (chat.attachment ? '替换资料' : '加入问答'))
 let latestRequest = 0
 
 async function loadData(query: DocumentRequest): Promise<void> {
@@ -93,6 +98,15 @@ function retry(): void {
 
 function showContent(document: KbDocument): void {
   if (checkSession()) selectedDocument.value = document
+}
+
+function addToChat(document: KbDocument): void {
+  if (!checkSession()) return
+  if (chat.clubId && chat.clubId !== document.clubId) {
+    ElMessage.warning('这份文档不属于当前问答的社团。可新建对话后选择该社团。')
+    return
+  }
+  if (chat.attachDocument(document)) emit('attached')
 }
 
 function clear(): void {
@@ -208,14 +222,25 @@ onBeforeUnmount(() => {
           <li v-for="document in documents" :key="document.id" class="ai-search__result">
             <div class="ai-search__result-heading">
               <strong>{{ document.title }}</strong>
-              <el-button
-                link
-                type="primary"
-                :aria-label="`查看正文：${document.title}`"
-                @click="showContent(document)"
-              >
-                查看正文
-              </el-button>
+              <div class="ai-search__result-actions">
+                <el-button
+                  link
+                  type="primary"
+                  :aria-label="`查看正文：${document.title}`"
+                  @click="showContent(document)"
+                >
+                  查看正文
+                </el-button>
+                <el-button
+                  link
+                  type="primary"
+                  :aria-label="`${attachmentAction}：${document.title}`"
+                  :disabled="chat.sending || chat.messagesLoading || Boolean(chat.messagesError)"
+                  @click="addToChat(document)"
+                >
+                  {{ attachmentAction }}
+                </el-button>
+              </div>
             </div>
             <div class="ai-search__metadata">
               <span>{{ document.clubName }}</span>
@@ -284,6 +309,16 @@ onBeforeUnmount(() => {
   gap: 4px 12px;
   align-items: center;
   justify-content: space-between;
+}
+
+.ai-search__result-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.ai-search__result-actions .el-button {
+  margin-left: 0;
 }
 
 .ai-search__metadata {

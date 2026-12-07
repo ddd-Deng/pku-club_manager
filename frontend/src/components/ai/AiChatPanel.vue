@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 
 import StateBlock from '@/components/StateBlock.vue'
 import { useAiChatStore } from '@/stores/aiChat'
+import { useUserStore } from '@/stores/user'
 import type { AiReference } from '@/types/ai'
 import { AI_REFERENCE_TAG_TYPES, referenceRoute, referenceText } from '@/utils/aiReference'
-import { AI_QUESTION_MAX_LENGTH } from '@/utils/constants'
+import { AI_QUESTION_MAX_LENGTH, TOKEN_STORAGE_KEY } from '@/utils/constants'
+import { getToken } from '@/utils/storage'
 
 import AiClubSelect from './AiClubSelect.vue'
 import AiConversationList from './AiConversationList.vue'
@@ -15,6 +17,7 @@ import AiConversationList from './AiConversationList.vue'
 const props = withDefaults(defineProps<{ compact?: boolean }>(), { compact: false })
 
 const chat = useAiChatStore()
+const user = useUserStore()
 const router = useRouter()
 const showHistory = ref(false)
 const scroller = ref<HTMLElement>()
@@ -50,15 +53,27 @@ async function scrollToBottom(): Promise<void> {
   if (scroller.value) scroller.value.scrollTop = scroller.value.scrollHeight
 }
 
+function handleStorageChange(event: StorageEvent): void {
+  if (
+    event.storageArea === localStorage &&
+    (event.key === TOKEN_STORAGE_KEY || event.key === null) &&
+    user.token !== getToken()
+  ) {
+    chat.reset()
+  }
+}
+
 watch(
   () => [chat.messages.length, chat.pendingQuestion, chat.streamText, showHistory.value],
   scrollToBottom
 )
 
 onMounted(() => {
+  window.addEventListener('storage', handleStorageChange)
   void chat.loadConversations()
   void scrollToBottom()
 })
+onBeforeUnmount(() => window.removeEventListener('storage', handleStorageChange))
 </script>
 
 <template>
@@ -150,6 +165,20 @@ onMounted(() => {
           @update:model-value="chat.setClubId"
         />
         <span v-if="chat.activeId">新建对话可切换范围</span>
+      </div>
+
+      <div v-if="chat.attachment" class="ai-panel__attachment">
+        <span>本轮资料</span>
+        <strong>{{ chat.attachment.title }}</strong>
+        <el-button
+          link
+          type="primary"
+          :aria-label="`移除资料：${chat.attachment.title}`"
+          :disabled="chat.sending"
+          @click="chat.removeAttachment()"
+        >
+          移除
+        </el-button>
       </div>
 
       <div class="ai-panel__composer">
@@ -286,6 +315,19 @@ onMounted(() => {
 .ai-panel__scope-select {
   flex: 1 1 120px;
   max-width: 220px;
+}
+
+.ai-panel__attachment {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: center;
+  padding: 4px 8px;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  background: var(--app-color-bg);
+  border-radius: var(--app-radius-sm);
 }
 
 .ai-panel__composer {

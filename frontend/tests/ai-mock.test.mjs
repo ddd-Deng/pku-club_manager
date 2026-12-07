@@ -197,6 +197,94 @@ test('mock previews uploaded text literally and leaves other uploaded formats wi
   assert.equal(preview(doc.id).content, text)
   assert.equal(preview(pdf.id).content, '')
   assert.equal(Object.hasOwn(doc, 'content'), false)
+
+  const question = '概括这份资料'
+  const answer = call('POST', '/api/ai/chat', owner, { question, documentId: doc.id })
+  assert.deepEqual(
+    Array.from(answer.references, (item) => item.id),
+    [doc.id]
+  )
+  assert.throws(
+    () => call('POST', '/api/ai/chat/stream', owner, { question, documentId: pdf.id }),
+    {
+      code: 1003,
+      message: '这份文档没有可用于问答的文字'
+    }
+  )
+})
+
+test('both chat endpoints use only the attached document and still include matching platform sources', () => {
+  for (const endpoint of ['/api/ai/chat', '/api/ai/chat/stream']) {
+    const { call, login, mockDb } = setup()
+    const owner = login('2021002')
+    const question = '请结合这份资料说明怎么注册账号'
+    const response = call('POST', endpoint, owner, {
+      question,
+      clubId: 'c-1',
+      documentId: ' kb-4 '
+    })
+    if (endpoint.endsWith('/stream')) {
+      assert.equal(response.mockStream, true)
+      assert.deepEqual([response.docCount, response.platformCount], [1, 1])
+      assert.equal(mockDb.aiAuditLogs.length, 0)
+    }
+    const result = response.mockStream ? response.commit() : response
+    assert.match(result.answer, /固定回答/)
+    assert.deepEqual(
+      Array.from(result.references, (item) => item.id),
+      ['kb-4', 'guide-account']
+    )
+    const [record] = mockDb.aiAuditLogs
+    assert.equal(record.hitCount, 2)
+    assert.equal(record.questionLength, question.length)
+    assert.deepEqual(Array.from(record.refDocIds), ['kb-4'])
+    assert.equal(mockDb.aiConversations[0].messages[0].content, question)
+
+    const { conversationId } = result
+    const followUp = call('POST', endpoint, owner, { question: '下一问', conversationId })
+    const next = followUp.mockStream ? followUp.commit() : followUp
+    assert.equal(next.conversationId, conversationId)
+    assert.deepEqual(
+      Array.from(next.references, (item) => item.id),
+      ['kb-1', 'kb-2']
+    )
+  }
+})
+
+test('both chat endpoints validate attachment ids and current access', () => {
+  for (const endpoint of ['/api/ai/chat', '/api/ai/chat/stream']) {
+    const { call, login, mockDb } = setup()
+    const student = login('2024001')
+    const owner = login('2021002')
+    const admin = login('admin')
+    const ask = (token, documentId, extra = {}) =>
+      call('POST', endpoint, token, { question: '概括这份资料', documentId, ...extra })
+    const notFound = { code: 1404, message: '文档不存在或不可查看' }
+
+    assert.throws(() => ask('', 'kb-1'), { code: 401 })
+    for (const invalid of [null, 1, '', '  ', 'x'.repeat(37)]) {
+      assert.throws(() => ask(owner, invalid), { code: 1003 })
+    }
+    assert.throws(() => ask(student, 'kb-2'), notFound)
+    assert.throws(() => ask(admin, 'kb-4'), notFound)
+    assert.throws(() => ask(owner, 'no-such-document'), notFound)
+    assert.throws(() => ask(owner, 'kb-4', { clubId: 'c-2' }), notFound)
+    assert.equal(mockDb.aiAuditLogs.length, 0)
+
+    mockDb.members.push({ clubId: 'c-1', userId: 'u-student', role: 'member' })
+    const response = ask(student, 'kb-2', { clubId: 'c-1' })
+    const result = response.mockStream ? response.commit() : response
+    assert.equal(result.references[0].id, 'kb-2')
+    mockDb.members.pop()
+    assert.throws(() => ask(student, 'kb-2', { conversationId: result.conversationId }), notFound)
+
+    const other = { ...mockDb.kbDocuments[0], id: 'other-club-doc', clubId: 'c-2' }
+    mockDb.kbDocuments.push(other)
+    mockDb.kbDocumentText.set(other.id, '另一个社团的公开资料')
+    assert.throws(() => ask(student, other.id, { conversationId: result.conversationId }), notFound)
+    call('DELETE', '/api/kb/documents/kb-1', owner)
+    assert.throws(() => ask(student, 'kb-1'), notFound)
+  }
 })
 
 test('conversations belong to their creator and audit logs are admin only', () => {

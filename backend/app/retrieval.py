@@ -8,10 +8,11 @@ import re
 from dataclasses import dataclass
 from typing import Protocol
 
-from sqlalchemy import Select, literal, select
+from sqlalchemy import Select, and_, literal, select
 from sqlalchemy.dialects.mysql import match
 from sqlalchemy.orm import Session
 
+from app.common import fail
 from app.models import KbChunk, KbDocument
 from app.permissions import Scope, chunk_filter, document_filter
 
@@ -150,13 +151,18 @@ def title_chunks(
     return chunks
 
 
-def _allowed_chunks(score, user_scope: Scope, club_id: str | None) -> Select:
+def _allowed_chunks(
+    score, user_scope: Scope, club_id: str | None, document_id: str | None = None
+) -> Select:
     """权限与软删除条件在 SQL 的 WHERE 中完成，无权内容不会读入应用。"""
-    return (
+    query = (
         select(KbChunk.document_id, KbChunk.club_id, KbDocument.title, KbChunk.content, score)
         .join(KbDocument, KbDocument.id == KbChunk.document_id)
-        .where(KbDocument.deleted_at.is_(None), chunk_filter(user_scope, club_id))
+        .where(chunk_filter(user_scope, club_id))
     )
+    if document_id is None:
+        return query.where(KbDocument.deleted_at.is_(None))
+    return query.where(KbDocument.id == document_id, document_filter(user_scope, club_id))
 
 
 def search(
@@ -166,6 +172,8 @@ def search(
     club_id: str | None = None,
     top_k: int = TOP_K,
     min_score: float = 0,
+    *,
+    document_id: str | None = None,
 ) -> list[Chunk]:
     """MySQL 全文检索（自然语言模式，ngram）；没有命中时退化为整句 LIKE。"""
     text = query.strip()
@@ -173,20 +181,50 @@ def search(
         return []
     relevance = match(KbChunk.content, against=text).in_natural_language_mode()
     rows = db.execute(
-        _allowed_chunks(relevance.label("score"), user_scope, club_id)
+        _allowed_chunks(relevance.label("score"), user_scope, club_id, document_id)
         .where(relevance > min_score)
         .order_by(relevance.desc(), KbChunk.document_id, KbChunk.chunk_index)
         .limit(top_k)
     ).all()
     if not rows:
         rows = db.execute(
-            _allowed_chunks(KbChunk.chunk_index, user_scope, club_id)
+            _allowed_chunks(KbChunk.chunk_index, user_scope, club_id, document_id)
             .where(KbChunk.content.contains(text, autoescape=True))
             .order_by(KbDocument.created_at.desc(), KbChunk.document_id, KbChunk.chunk_index)
             .limit(top_k)
         ).all()
         return [Chunk(*row[:4], score=0.0) for row in rows]
     return [Chunk(*row[:4], score=float(row[4])) for row in rows]
+
+
+def retrieve_document(
+    db: Session,
+    user_scope: Scope,
+    question: str,
+    document_id: str,
+    club_id: str | None,
+    top_k: int,
+    min_score: float,
+) -> list[Chunk]:
+    """以指定文档回答，按正文相关度取片段，无命中时读取开头。"""
+    ranked = search(db, user_scope, question, club_id, top_k, min_score, document_id=document_id)
+    if ranked:
+        return ranked
+    rows = db.execute(
+        select(KbDocument.id, KbChunk.club_id, KbDocument.title, KbChunk.content)
+        .select_from(KbDocument)
+        .outerjoin(
+            KbChunk, and_(KbChunk.document_id == KbDocument.id, chunk_filter(user_scope, club_id))
+        )
+        .where(KbDocument.id == document_id, document_filter(user_scope, club_id))
+        .order_by(KbChunk.chunk_index)
+        .limit(top_k)
+    ).all()
+    if not rows:
+        fail(1404, "文档不存在或不可查看")
+    if rows[0].content is None:
+        fail(1003, "这份文档没有可用于问答的文字")
+    return [Chunk(*row, score=0.0) for row in rows]
 
 
 def search_documents(

@@ -59,6 +59,10 @@ def test_http_envelopes_validation_and_cors_without_database():
         assert client.get("/api/user/profile").status_code == 401
         assert client.get("/api/ai/documents").status_code == 401
         assert client.get("/api/ai/documents/missing/content").status_code == 401
+        for path in ("/api/ai/chat", "/api/ai/chat/stream"):
+            for document_id in ("", "  ", "x" * 37, None, ["one", "two"]):
+                response = client.post(path, json={"question": "总结", "documentId": document_id})
+                assert response.status_code == 200 and response.json()["code"] == 1003
         invalid = client.post("/api/auth/login", json={"account": "", "password": "SECRET"})
         assert invalid.json()["code"] == 1003 and "SECRET" not in invalid.text
         missing = client.get("/api/search").json()

@@ -188,7 +188,7 @@ mockRoute('POST', '/api/kb/documents', async (ctx): Promise<KbDocument> => {
   }
   const content = /\.(md|txt)$/i.test(file.name) ? await file.text() : ''
   const document: KbDocument = {
-    id: `kb-${crypto.randomUUID()}`,
+    id: crypto.randomUUID(),
     clubId,
     clubName: club.name,
     title: file.name.slice(0, 255),
@@ -246,6 +246,10 @@ function planChat(ctx: MockContext): ChatPlan {
   if (!question || question.length > 500) {
     throw new MockError(1003, '问题不能为空且不能超过 500 字')
   }
+  const documentId = readString(ctx.data, 'documentId')
+  if (ctx.data.documentId !== undefined && (!documentId || documentId.length > 36)) {
+    throw new MockError(1003, '请求参数不完整、格式错误或超出允许范围')
+  }
   const conversationId = readString(ctx.data, 'conversationId')
   const existing = conversationId ? ownConversation(user, conversationId) : null
   const requested = readString(ctx.data, 'clubId')
@@ -254,8 +258,14 @@ function planChat(ctx: MockContext): ChatPlan {
   }
   const clubId = existing ? (existing.clubId ?? '') : requested
   if (clubId) requireClub(clubId)
+  const readable = retrievable(user, clubId)
+  const selected = documentId ? readable.find((item) => item.id === documentId) : undefined
+  if (documentId && !selected) throw new MockError(1404, '文档不存在或不可查看')
+  if (selected && !mockDb.kbDocumentText.get(documentId)?.trim()) {
+    throw new MockError(1003, '这份文档没有可用于问答的文字')
+  }
   const failing = question.includes(FAILURE_KEYWORD)
-  const documents = failing ? [] : retrievable(user, clubId).slice(0, 2)
+  const documents = failing ? [] : selected ? [selected] : readable.slice(0, 2)
   const references: AiReference[] = failing
     ? []
     : [

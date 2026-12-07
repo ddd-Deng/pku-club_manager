@@ -59,6 +59,7 @@ const mocked = await bundle(
   `export { createPinia, setActivePinia } from 'pinia';
   export { useAiChatStore } from './src/stores/aiChat';
   export { useUserStore } from './src/stores/user';
+  export { setToken } from './src/utils/storage';
   export { mockDb } from './src/mock/db';
   export { dispatchMockStream } from './src/mock';`,
   true
@@ -449,14 +450,19 @@ test('an error during the stream keeps the question, shows a fixed message and d
   assert.deepEqual(globalThis.toasts, [])
 })
 
-test('a question with no sources gets the direct JSON answer, with no events', async () => {
-  const { mockDb } = await setup()
+test('a no-source mock request uses its initial account and returns direct JSON', async () => {
+  const { mockDb, user } = await setup()
   const empty = mockDb.clubs.find(
     (club) => !mockDb.kbDocuments.some((document) => document.clubId === club.id)
   )
   assert.ok(empty, '需要一个没有知识库文档的社团')
+  const studentToken = user.token
+  await user.login({ account: 'admin', password: '123456' })
+  const adminToken = user.token
+  mocked.setToken(studentToken)
+
   const events = []
-  const envelope = await mocked.dispatchMockStream(
+  const pending = mocked.dispatchMockStream(
     {
       method: 'POST',
       url: '/api/ai/chat/stream',
@@ -464,11 +470,37 @@ test('a question with no sources gets the direct JSON answer, with no events', a
     },
     (event) => events.push(event)
   )
+  mocked.setToken(adminToken)
+  const envelope = await pending
   assert.equal(envelope.code, 0)
   assert.deepEqual(envelope.data.references, [])
   assert.match(envelope.data.answer, /没有找到相关内容/)
   assert.deepEqual(events, [])
   assert.equal(mockDb.aiConversations.length, 1) // 与后端一致：无来源的回答也保存
+  assert.equal(mockDb.aiConversations[0].userId, 'u-student')
+  assert.equal(mockDb.aiAuditLogs[0].userId, 'u-student')
+})
+
+test('aborting a no-source mock request during delay saves nothing', async () => {
+  const { mockDb } = await setup()
+  const empty = mockDb.clubs.find(
+    (club) => !mockDb.kbDocuments.some((document) => document.clubId === club.id)
+  )
+  assert.ok(empty, '需要一个没有知识库文档的社团')
+  const controller = new AbortController()
+  const pending = mocked.dispatchMockStream(
+    {
+      method: 'POST',
+      url: '/api/ai/chat/stream',
+      data: { question: '火星基地气象', clubId: empty.id }
+    },
+    () => assert.fail('取消的请求不应产生事件'),
+    controller.signal
+  )
+  controller.abort()
+  await assert.rejects(pending, { name: 'AbortError' })
+  assert.equal(mockDb.aiConversations.length, 0)
+  assert.equal(mockDb.aiAuditLogs.length, 0)
 })
 
 test('switching accounts aborts a stream in flight and drops its result', async () => {
