@@ -509,6 +509,7 @@ export const mockDb = {
   aiConversations: [] as MockConversation[],
 
   aiAuditLogs: [] as AiAuditLog[],
+  aiDailyModelUsage: new Map<string, { day: string; count: number }>(),
 
   recruitments: [
     {

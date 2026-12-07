@@ -99,7 +99,7 @@ function pause(ms: number, signal?: AbortSignal): Promise<void> {
 /**
  * 流式 mock：与真实后端一样，要么返回 JSON 信封（校验失败、无来源的直接回答），
  * 要么按 status → delta… → done / error 的顺序产出事件并返回 null。
- * 中途被 signal 打断时抛 AbortError，且不保存任何内容。
+ * 中途被 signal 打断时抛 AbortError，并丢弃回答。
  */
 export async function dispatchMockStream(
   options: MockRequest,
@@ -129,6 +129,14 @@ export async function dispatchMockStream(
     docCount: result.docCount,
     platformCount: result.platformCount
   })
+  signal?.throwIfAborted()
+  try {
+    result.start()
+  } catch (error) {
+    if (!(error instanceof MockError)) throw error
+    onEvent('error', { code: error.code, message: error.message })
+    return null
+  }
   onEvent('status', { stage: 'generating' })
   const pieces: string[] = []
   for (let index = 0; index < result.text.length; index += STREAM_PIECE_CHARS) {

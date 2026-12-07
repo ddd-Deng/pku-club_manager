@@ -12,6 +12,7 @@ import type {
   KbDocumentQuery
 } from '@/types/ai'
 import type { PageQuery, PageResult } from '@/types/common'
+import { AI_DAILY_CHAT_LIMIT_MESSAGE } from '@/utils/constants'
 
 import { ApiError, request, requestStream } from './request'
 
@@ -26,6 +27,7 @@ export function chatErrorMessage(error: unknown): string {
     if (error.code === 5000) {
       return error.message === AI_NOT_ENABLED ? AI_NOT_ENABLED : 'AI 服务暂时不可用，请稍后重试'
     }
+    if (error.code === 429) return AI_DAILY_CHAT_LIMIT_MESSAGE
     if ([401, 403, 1003, 1404].includes(error.code)) {
       return error.message
     }

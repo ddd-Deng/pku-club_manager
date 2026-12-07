@@ -363,6 +363,7 @@ async function setup(account = '2024001') {
   // mock 数据库是模块级单例：每个用例从没有对话开始
   mocked.mockDb.aiConversations.splice(0)
   mocked.mockDb.aiAuditLogs?.splice(0)
+  mocked.mockDb.aiDailyModelUsage.clear()
   mocked.setActivePinia(mocked.createPinia())
   const user = mocked.useUserStore()
   await user.login({ account, password: '123456' })
@@ -426,11 +427,13 @@ test('stop discards the partial text, keeps the question and saves nothing', asy
   assert.match(chat.sendNotice, /已停止生成/)
   assert.equal(chat.sendError, '')
   assert.equal(mockDb.aiConversations.length, 0)
+  assert.equal(mockDb.aiDailyModelUsage.get('u-student').count, 1)
   // 可以直接重新发送
   await chat.send()
   assert.equal(chat.messages.length, 2)
   assert.equal(chat.sendNotice, '')
   assert.equal(mockDb.aiConversations.length, 1)
+  assert.equal(mockDb.aiDailyModelUsage.get('u-student').count, 2)
   await sleep(600)
 })
 
@@ -442,6 +445,7 @@ test('an error during the stream keeps the question, shows a fixed message and d
   assert.equal(chat.sendError, 'AI 服务暂时不可用，请稍后重试')
   assert.deepEqual([chat.messages.length, chat.streamText, chat.sending], [0, '', false])
   assert.equal(mockDb.aiConversations.length, 0)
+  assert.equal(mockDb.aiDailyModelUsage.get('u-student').count, 1)
   assert.deepEqual(globalThis.toasts, [])
 })
 
@@ -486,4 +490,47 @@ test('switching accounts aborts a stream in flight and drops its result', async 
     ['', 0, '', false, '', '']
   )
   assert.equal(mockDb.aiConversations.length, 0)
+})
+
+test('stopping the stream before generation does not count toward quota', async () => {
+  const { mockDb } = await setup()
+  const controller = new AbortController()
+  const events = []
+  const pending = mocked.dispatchMockStream(
+    { method: 'POST', url: '/api/ai/chat/stream', data: { question: '例会时间' } },
+    (event, data) => {
+      events.push(data.stage ?? event)
+      if (data.stage === 'retrieved') controller.abort()
+    },
+    controller.signal
+  )
+  await assert.rejects(pending, { name: 'AbortError' })
+  assert.deepEqual(events, ['retrieved'])
+  assert.equal(mockDb.aiDailyModelUsage.size, 0)
+  assert.equal(mockDb.aiConversations.length, 0)
+})
+
+test('an exhausted stream emits an error before generation and keeps the draft', async () => {
+  const { mockDb, chat } = await setup()
+  const day = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai' }).format(Date.now())
+  mockDb.aiDailyModelUsage.set('u-student', { day, count: 20 })
+  const question = '例会什么时候举行'
+  const message = '今日个人 AI 提问额度已用完，请明天再试'
+  const events = []
+  const envelope = await mocked.dispatchMockStream(
+    { method: 'POST', url: '/api/ai/chat/stream', data: { question } },
+    (event, data) => events.push([event, data])
+  )
+  assert.equal(envelope, null)
+  assert.deepEqual(events, [
+    ['status', { stage: 'retrieved', docCount: 1, platformCount: 0 }],
+    ['error', { code: 429, message }]
+  ])
+
+  chat.draft = question
+  await chat.send()
+  assert.equal(chat.sendError, message)
+  assert.equal(chat.draft, question)
+  assert.equal(mockDb.aiConversations.length, 0)
+  assert.equal(mockDb.aiDailyModelUsage.get('u-student').count, 20)
 })
