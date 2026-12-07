@@ -337,3 +337,10 @@ docker rm -f -v campus-club-ai-test
 - 新增：`backend/tests/test_server_web.py`（10：允许的名称与引号处理、`DATABASE_URL`／`TOKEN_SECRET`／`PATH` 不能由文件设置、组或其他人可读（4 种权限）被忽略、文件缺失或编码损坏、空文件、输出里不含密钥值、默认路径与白名单、应用顺序在数据库设置之后）。
 - 结果：后端全量 `pytest` 在 Python 3.11 与 3.12 下各 **519 通过**（原 509 + 新增 10）；`ruff check`、`ruff format --check` 对 `scripts/server_web.py` 与新测试通过。顺带发现 `scripts/dev.py` 有一处既有的导入排序提示（`ruff check ../scripts`），不是本次改动，也不在 CI 检查范围内，未处理。
 - 未验证：真实服务器上的行为（见 `docs/ai-dev-log.md`）。
+
+## 2026-12-07 · 文档检索与问答范围（AI 执行）
+
+- 前端 `lint`、`type-check`、`build` 通过。`admin-mock`、`ai-mock`、`ai-ui`、`ai-stream` 共 40 项通过。新增测试覆盖正文匹配前的权限和范围过滤、首问与续聊的范围、停止首问后保留范围。
+- 无头 Chrome 在 mock 模式下验证了三个登录角色的文档可见性、标题和正文命中、社团筛选、空输入与 200 字限制、清空，以及模拟请求失败后按原条件重试。问答验证了首问、续聊、历史恢复、停止生成和浮窗切换。390px 下检索区宽度正常，公共导航在首页和问答页都有横向溢出。
+- 后端 Ruff 检查与格式检查通过。非 MySQL pytest 通过 279 项，2 项 Linux 专用测试跳过，228 项 MySQL 测试未选入。首次运行时，既有空白 DOCX 用例的自动参数 ID 超过 Windows 环境变量长度上限。用进程内 pytest 钩子缩短二进制参数的 ID 后复测通过。
+- 本地验证使用假数据与假模型。课程站匿名请求版本、健康检查与 AI 会话接口均超时。真实模型与本轮 MySQL 集成测试仍待执行，人工点检由检查人填写 `docs/ai-smoke-test.md`。
