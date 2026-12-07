@@ -1,14 +1,16 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, watch } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import { searchDocuments } from '@/api/ai'
 import StateBlock from '@/components/StateBlock.vue'
 import { useUserStore } from '@/stores/user'
 import type { AiSearchQuery, KbDocument } from '@/types/ai'
-import { KB_VISIBILITY_LABELS } from '@/utils/constants'
+import { KB_VISIBILITY_LABELS, TOKEN_STORAGE_KEY } from '@/utils/constants'
 import { formatDateTime } from '@/utils/format'
+import { getToken } from '@/utils/storage'
 
 import AiClubSelect from './AiClubSelect.vue'
+import AiDocumentContentDialog from './AiDocumentContentDialog.vue'
 
 const KEYWORD_MAX_LENGTH = 200
 const user = useUserStore()
@@ -18,17 +20,20 @@ const loading = ref(false)
 const errorMessage = ref('')
 const documents = ref<KbDocument[]>([])
 const lastQuery = ref<AiSearchQuery>()
+const selectedDocument = ref<KbDocument>()
+const sessionChanged = ref(false)
 let latestRequest = 0
 
 async function loadData(query: AiSearchQuery): Promise<void> {
   const request = ++latestRequest
   lastQuery.value = query
+  selectedDocument.value = undefined
   loading.value = true
   errorMessage.value = ''
   documents.value = []
   try {
     const found = await searchDocuments(query)
-    if (request === latestRequest) documents.value = found
+    if (request === latestRequest && checkSession()) documents.value = found
   } catch (error) {
     if (request === latestRequest) {
       errorMessage.value = error instanceof Error ? error.message : '文档检索失败'
@@ -41,11 +46,15 @@ async function loadData(query: AiSearchQuery): Promise<void> {
 function submit(): void {
   const text = keyword.value.trim()
   if (!text || text.length > KEYWORD_MAX_LENGTH || loading.value) return
-  void loadData({ keyword: text, clubId: clubId.value || undefined })
+  if (checkSession()) void loadData({ keyword: text, clubId: clubId.value || undefined })
 }
 
 function retry(): void {
-  if (lastQuery.value) void loadData(lastQuery.value)
+  if (lastQuery.value && checkSession()) void loadData(lastQuery.value)
+}
+
+function showContent(document: KbDocument): void {
+  if (checkSession()) selectedDocument.value = document
 }
 
 function clear(): void {
@@ -53,18 +62,55 @@ function clear(): void {
   keyword.value = ''
   clubId.value = ''
   lastQuery.value = undefined
+  selectedDocument.value = undefined
   documents.value = []
   loading.value = false
   errorMessage.value = ''
 }
 
-watch(() => user.token, clear, { flush: 'sync' })
-onBeforeUnmount(clear)
+function checkSession(): boolean {
+  sessionChanged.value = user.token !== getToken()
+  if (sessionChanged.value) clear()
+  return !sessionChanged.value
+}
+
+function handleStorageChange(event: StorageEvent): void {
+  if (
+    event.storageArea === localStorage &&
+    (event.key === TOKEN_STORAGE_KEY || event.key === null)
+  ) {
+    checkSession()
+  }
+}
+
+watch(
+  () => user.token,
+  () => {
+    clear()
+    sessionChanged.value = false
+  },
+  { flush: 'sync' }
+)
+onMounted(() => {
+  window.addEventListener('storage', handleStorageChange)
+  checkSession()
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('storage', handleStorageChange)
+  clear()
+})
 </script>
 
 <template>
   <section aria-label="文档检索">
-    <form class="ai-search__form" @submit.prevent="submit">
+    <el-alert
+      v-if="sessionChanged"
+      type="info"
+      title="登录状态已在另一个标签页变更，请刷新页面后继续。"
+      :closable="false"
+      show-icon
+    />
+    <form v-else class="ai-search__form" @submit.prevent="submit">
       <el-input
         v-model="keyword"
         class="ai-search__keyword"
@@ -90,7 +136,17 @@ onBeforeUnmount(clear)
       >
         <ul class="ai-search__results" aria-label="检索结果">
           <li v-for="document in documents" :key="document.id" class="ai-search__result">
-            <strong>{{ document.title }}</strong>
+            <div class="ai-search__result-heading">
+              <strong>{{ document.title }}</strong>
+              <el-button
+                link
+                type="primary"
+                :aria-label="`查看正文：${document.title}`"
+                @click="showContent(document)"
+              >
+                查看正文
+              </el-button>
+            </div>
             <div class="ai-search__metadata">
               <span>{{ document.clubName }}</span>
               <span>上传于 {{ formatDateTime(document.uploadedAt) }}</span>
@@ -102,6 +158,7 @@ onBeforeUnmount(clear)
         </ul>
       </StateBlock>
     </div>
+    <AiDocumentContentDialog :document="selectedDocument" @close="selectedDocument = undefined" />
   </section>
 </template>
 
@@ -134,6 +191,14 @@ onBeforeUnmount(clear)
   padding: 12px 0;
   overflow-wrap: anywhere;
   border-bottom: 1px solid var(--app-color-border);
+}
+
+.ai-search__result-heading {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: center;
+  justify-content: space-between;
 }
 
 .ai-search__metadata {
