@@ -240,6 +240,15 @@ class AiMessage(Record, Base):
     refs: Mapped[list] = mapped_column("references", JSON, default=list)
 
 
+class AiDailyUsage(Base):
+    __tablename__ = "ai_daily_usage"
+    __table_args__ = (CheckConstraint("used_count >= 0", name="ck_ai_daily_usage_used_count"),)
+
+    usage_date: Mapped[date] = mapped_column(primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), primary_key=True, index=True)
+    used_count: Mapped[int] = mapped_column(default=0, server_default="0")
+
+
 class AiAuditLog(Record, Base):
     """AI 调用审计：只追加，只存 id、数字和枚举值。"""
 

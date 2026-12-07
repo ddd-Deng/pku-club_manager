@@ -1,4 +1,4 @@
-"""迁移 0004：升降级与中文全文索引。"""
+"""AI 迁移：升降级、中文全文索引与每日额度。"""
 
 import pytest
 from alembic import command
@@ -12,7 +12,14 @@ from app.config import BACKEND_DIR
 from app.models import Base, KbChunk, KbDocument
 
 pytestmark = pytest.mark.mysql
-TABLES = {"kb_documents", "kb_chunks", "ai_conversations", "ai_messages", "ai_audit_logs"}
+TABLES = {
+    "kb_documents",
+    "kb_chunks",
+    "ai_conversations",
+    "ai_messages",
+    "ai_audit_logs",
+    "ai_daily_usage",
+}
 
 
 def test_downgrade_and_upgrade(sessions):
