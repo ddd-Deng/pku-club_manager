@@ -102,7 +102,8 @@ export function searchDocuments(query: AiSearchQuery): Promise<KbDocument[]> {
   return request<KbDocument[]>({
     method: 'GET',
     url: '/api/ai/documents/search',
-    params: { ...query }
+    params: { ...query },
+    silent: true
   })
 }
 
