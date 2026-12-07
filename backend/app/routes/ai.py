@@ -11,17 +11,18 @@ from functools import partial
 from typing import NoReturn
 
 import anyio
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Query, Request, Response
 from fastapi.responses import StreamingResponse
-from sqlalchemy import delete, func, select
+from sqlalchemy import and_, delete, func, select
 from sqlalchemy.orm import Session, sessionmaker
 from starlette.concurrency import run_in_threadpool
 
 from app import audit
 from app.common import BusinessError, fail, ok, page_result, utcnow
+from app.documents import join_text_chunks
 from app.llm_client import ChatModel, LLMError, is_truncated
-from app.models import AiConversation, AiMessage, KbDocument
-from app.permissions import Scope, allowed_scope, document_filter, require_club
+from app.models import AiConversation, AiMessage, KbChunk, KbDocument
+from app.permissions import Scope, allowed_scope, chunk_filter, document_filter, require_club
 from app.platform_data import Source, collect, visible_refs
 from app.prompts import NO_HIT_ANSWER, build_messages, is_no_hit_answer, split_citation
 from app.retrieval import Chunk, retrieve, search_documents
@@ -474,6 +475,22 @@ def search_knowledge(
         latency_ms=audit.elapsed_ms(started),
     )
     return ok([kb_document_data(db, item) for item in found])
+
+
+@router.get("/documents/{document_id}/content")
+def document_content(document_id: str, response: Response, db: Db, user: CurrentUser):
+    scope = allowed_scope(db, user)
+    chunks = db.scalars(
+        select(KbChunk.content)
+        .select_from(KbDocument)
+        .outerjoin(KbChunk, and_(KbChunk.document_id == KbDocument.id, chunk_filter(scope)))
+        .where(KbDocument.id == document_id, document_filter(scope))
+        .order_by(KbChunk.chunk_index)
+    ).all()
+    if not chunks:
+        fail(1404, "文档不存在")
+    response.headers["Cache-Control"] = "private, no-store"
+    return ok({"content": join_text_chunks([chunk for chunk in chunks if chunk is not None])})
 
 
 @router.get("/conversations")

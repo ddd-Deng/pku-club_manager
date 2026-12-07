@@ -16,6 +16,11 @@ export interface KbDocument {
   uploadedAt: string
 }
 
+/** 从知识库文档中提取的纯文本 */
+export interface KbDocumentContent {
+  content: string
+}
+
 export interface KbDocumentQuery extends PageQuery {
   clubId?: string
 }

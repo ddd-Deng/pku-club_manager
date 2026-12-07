@@ -7,6 +7,7 @@ import type {
   AiConversationDetail,
   AiReference,
   KbDocument,
+  KbDocumentContent,
   KbVisibility
 } from '@/types/ai'
 
@@ -163,7 +164,7 @@ function summary(item: MockConversation): AiConversation {
   return { id, title, clubId, createdAt, updatedAt }
 }
 
-mockRoute('POST', '/api/kb/documents', (ctx): KbDocument => {
+mockRoute('POST', '/api/kb/documents', async (ctx): Promise<KbDocument> => {
   const form: unknown = ctx.data
   if (!(form instanceof FormData)) throw new MockError(1003, '请以 multipart/form-data 上传')
   const current = requireAuth(ctx)
@@ -182,6 +183,7 @@ mockRoute('POST', '/api/kb/documents', (ctx): KbDocument => {
   if (file.size === 0 || file.size > MAX_FILE_SIZE) {
     throw new MockError(1003, '文件不能为空且不能超过 10MB')
   }
+  const content = /\.(md|txt)$/i.test(file.name) ? await file.text() : ''
   const document: KbDocument = {
     id: `kb-${crypto.randomUUID()}`,
     clubId,
@@ -193,6 +195,7 @@ mockRoute('POST', '/api/kb/documents', (ctx): KbDocument => {
     uploadedAt: new Date().toISOString()
   }
   mockDb.kbDocuments.unshift(document)
+  if (content) mockDb.kbDocumentText.set(document.id, content)
   record(user, 'kb_upload', 'ok', { clubId, refDocIds: [document.id] })
   return document
 })
@@ -216,6 +219,7 @@ mockRoute('DELETE', '/api/kb/documents/:id', (ctx) => {
   const { id, clubId } = mockDb.kbDocuments[index]
   const user = requireManager(ctx, clubId, 'kb_delete')
   mockDb.kbDocuments.splice(index, 1)
+  mockDb.kbDocumentText.delete(id)
   record(user, 'kb_delete', 'ok', { clubId, refDocIds: [id] })
   return null
 })
@@ -369,6 +373,15 @@ mockRoute('GET', '/api/ai/documents/search', (ctx) => {
     refDocIds: list.map((item) => item.id)
   })
   return list
+})
+
+mockRoute('GET', '/api/ai/documents/:id/content', (ctx): KbDocumentContent => {
+  const user = requireAuth(ctx)
+  const id = ctx.pathParams.id
+  if (!retrievable(user, '').some((document) => document.id === id)) {
+    throw new MockError(1404, '文档不存在')
+  }
+  return { content: mockDb.kbDocumentText.get(id) ?? '' }
 })
 
 mockRoute('GET', '/api/ai/conversations', (ctx) => {

@@ -7,7 +7,8 @@ import type {
   AiStreamDone,
   AiStreamHandlers,
   AiStreamStatus,
-  KbDocument
+  KbDocument,
+  KbDocumentContent
 } from '@/types/ai'
 import type { PageQuery, PageResult } from '@/types/common'
 
@@ -91,6 +92,15 @@ export function searchDocuments(query: AiSearchQuery): Promise<KbDocument[]> {
     method: 'GET',
     url: '/api/ai/documents/search',
     params: { ...query }
+  })
+}
+
+/** 查看已提取的知识库正文，由预览弹窗显示错误 */
+export function getDocumentContent(id: string): Promise<KbDocumentContent> {
+  return request<KbDocumentContent>({
+    method: 'GET',
+    url: `/api/ai/documents/${id}/content`,
+    silent: true
   })
 }
 
