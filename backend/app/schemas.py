@@ -194,3 +194,4 @@ class AiChatPayload(Payload):
     question: Annotated[str, Field(min_length=1, max_length=500)]
     club_id: Annotated[str, Field(min_length=1, max_length=36)] | None = None
     conversation_id: Annotated[str, Field(min_length=1, max_length=36)] | None = None
+    document_id: Annotated[str, Field(min_length=1, max_length=36)] | None = None

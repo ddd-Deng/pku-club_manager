@@ -38,6 +38,8 @@ export interface AiChatPayload {
   question: string
   clubId?: string
   conversationId?: string
+  /** 本轮问答指定的知识库文档 */
+  documentId?: string
 }
 
 /** 答案引用的来源类型：知识库文档，或网站公开的平台数据 */

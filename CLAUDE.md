@@ -23,6 +23,7 @@ AI 知识库与问答（`docs/api.md` 第 7 章）：
 - 可见级别四级逐级包含。读取知识库内容的后端代码必须经由 `backend/app/permissions.py` 过滤，检索用 `chunk_filter`；admin 在问答和检索中没有额外权限。权限相关改动合并前须人工审查。
 - 正文查看按 `docs/api.md` 7.5.1 使用 `document_filter`、`chunk_filter` 读取有权查看的提取文本。系统管理员遵循相同的正文权限，前端按纯文本渲染并在关闭或切换账号时清理展示状态。
 - 可读文档浏览按 `docs/api.md` 7.5.2 使用 `document_filter` 在分页前过滤文档，权限与检索一致。点击文档时经 7.5.1 重新校验权限并读取正文。
+- 文档加入问答时只传 `documentId`，普通和流式问答在 `prepare_chat` 复用同一权限校验。当前轮的片段取自所选文档并计入 `KB_TOP_K`，随后按既有引用及历史失效规则处理。
 - 标题检索（`backend/app/retrieval.py` 的 `title_chunks`）必须先经 `document_filter` 取可访问文档，再在其标题里匹配；追问拼接只用服务端校验过的可用历史，不得读取客户端传来的历史。
 - 模型调用只经 `backend/app/llm_client.py`；平台地址、模型名、密钥只来自配置。不得读取或记录 `reasoning_content`；审计与日志只记 id、数字、枚举。
 - 不读取、打印或提交任何 `.env` 文件内容；配置项只写进 `backend/.env.example`。测试用假模型和假数据，pytest 禁止联网。
