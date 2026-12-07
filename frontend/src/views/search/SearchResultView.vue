@@ -117,6 +117,10 @@ function gotoDetail(hit: SearchHit): void {
   }
 }
 
+function askAi(hit: SearchHit): void {
+  void router.push({ name: 'ai-qa', query: { sourceType: hit.type, sourceId: hit.id } })
+}
+
 /* ---------------- 搜索历史 ---------------- */
 
 async function loadHistory(): Promise<void> {
@@ -319,22 +323,23 @@ watch(
       @retry="doSearch"
     >
       <div class="search-view__list">
-        <div
+        <article
           v-for="hit in result?.list ?? []"
           :key="`${hit.type}-${hit.id}`"
           class="search-hit"
-          @click="gotoDetail(hit)"
         >
-          <div class="search-hit__icon">
-            <span v-if="hit.type === 'club'">社团</span>
-            <span v-else>活动</span>
-          </div>
-          <div class="search-hit__content">
-            <h3 class="search-hit__title">{{ hit.title }}</h3>
-            <p class="search-hit__subtitle">{{ hit.subtitle }}</p>
-          </div>
-          <span class="search-hit__arrow">›</span>
-        </div>
+          <button type="button" class="search-hit__detail" @click="gotoDetail(hit)">
+            <span class="search-hit__icon">{{ hit.type === 'club' ? '社团' : '活动' }}</span>
+            <span class="search-hit__content">
+              <strong class="search-hit__title">{{ hit.title }}</strong>
+              <span class="search-hit__subtitle">{{ hit.subtitle }}</span>
+            </span>
+            <span class="search-hit__arrow" aria-hidden="true">›</span>
+          </button>
+          <el-button type="primary" plain :aria-label="`问 AI：${hit.title}`" @click="askAi(hit)">
+            问 AI
+          </el-button>
+        </article>
       </div>
 
       <el-pagination
@@ -489,7 +494,6 @@ watch(
   background: var(--app-color-surface);
   border: 1px solid var(--app-color-border);
   border-radius: 8px;
-  cursor: pointer;
   transition:
     box-shadow 0.2s,
     border-color 0.2s;
@@ -498,6 +502,21 @@ watch(
 .search-hit:hover {
   border-color: var(--app-color-primary-light);
   box-shadow: 0 2px 12px rgba(0, 0, 0, 0.08);
+}
+
+.search-hit__detail {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  background: transparent;
+  border: none;
 }
 
 .search-hit__icon {
@@ -520,6 +539,7 @@ watch(
 }
 
 .search-hit__title {
+  display: block;
   margin: 0 0 4px;
   font-size: 16px;
   overflow: hidden;
@@ -528,6 +548,7 @@ watch(
 }
 
 .search-hit__subtitle {
+  display: block;
   margin: 0;
   font-size: 14px;
   color: var(--app-color-text-secondary);

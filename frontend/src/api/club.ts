@@ -32,8 +32,8 @@ export function getRecommendedClubs(): Promise<Club[]> {
 }
 
 /** 社团详情 */
-export function getClubDetail(id: string): Promise<ClubDetail> {
-  return request<ClubDetail>({ method: 'GET', url: `/api/clubs/${id}` })
+export function getClubDetail(id: string, silent = false): Promise<ClubDetail> {
+  return request<ClubDetail>({ method: 'GET', url: `/api/clubs/${encodeURIComponent(id)}`, silent })
 }
 
 /** 编辑社团资料（社长 / 管理员） */

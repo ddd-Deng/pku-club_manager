@@ -26,6 +26,12 @@ const canSend = computed(
   () => Boolean(chat.draft.trim()) && !chat.sending && !chat.messagesLoading && !chat.messagesError
 )
 
+const attachmentText = computed(() => {
+  const source = chat.attachment
+  if (!source) return ''
+  return 'type' in source ? referenceText(source) : source.title
+})
+
 /** 进度提示：只说明阶段和数量，不展示资料标题，也没有模型的思考过程 */
 const progressText = computed(() => {
   const status = chat.streamStatus
@@ -97,7 +103,7 @@ onBeforeUnmount(() => window.removeEventListener('storage', handleStorageChange)
           :loading="chat.messagesLoading"
           :error="chat.messagesError"
           :empty="chat.messages.length === 0 && !chat.pendingQuestion"
-          empty-text="向社团知识库提问吧，只会依据你有权查看的资料回答"
+          empty-text="向 AI 提问，了解社团、活动和你有权查看的知识库资料"
           @retry="chat.openConversation(chat.activeId)"
         >
           <div
@@ -168,12 +174,12 @@ onBeforeUnmount(() => window.removeEventListener('storage', handleStorageChange)
       </div>
 
       <div v-if="chat.attachment" class="ai-panel__attachment">
-        <span>本轮资料</span>
-        <strong>{{ chat.attachment.title }}</strong>
+        <span>{{ 'type' in chat.attachment ? '问答来源' : '本轮资料' }}</span>
+        <strong>{{ attachmentText }}</strong>
         <el-button
           link
           type="primary"
-          :aria-label="`移除资料：${chat.attachment.title}`"
+          :aria-label="`移除资料：${attachmentText}`"
           :disabled="chat.sending"
           @click="chat.removeAttachment()"
         >

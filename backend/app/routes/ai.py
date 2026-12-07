@@ -25,7 +25,7 @@ from app.documents import join_text_chunks
 from app.llm_client import ChatModel, LLMError, is_truncated
 from app.models import AiConversation, AiMessage, KbChunk, KbDocument
 from app.permissions import Scope, allowed_scope, chunk_filter, document_filter, require_club
-from app.platform_data import Source, collect, visible_refs
+from app.platform_data import Source, collect, public_source, visible_refs
 from app.prompts import NO_HIT_ANSWER, build_messages, is_no_hit_answer, split_citation
 from app.retrieval import Chunk, retrieve, retrieve_document, search_documents
 from app.schemas import AiChatPayload
@@ -204,6 +204,13 @@ def prepare_chat(request: Request, payload: AiChatPayload) -> ChatPlan:
         if club_id:
             require_club(db, club_id)
         scope = allowed_scope(db, user)
+        now = utcnow()
+        selected = None
+        if payload.platform_source:
+            source = payload.platform_source
+            selected = public_source(db, source.type, source.id, club_id, now)
+            if selected is None:
+                fail(1404, "来源不存在或不可查看")
         chunks = (
             retrieve_document(
                 db,
@@ -234,16 +241,18 @@ def prepare_chat(request: Request, payload: AiChatPayload) -> ChatPlan:
             usable_messages(db, scope, payload.conversation_id) if payload.conversation_id else []
         )
         history = [(message.role, message.content) for message in usable]
-        # 知识库检索与平台数据的触发规则都用拼接后的查询词：追问“那公告呢”同样依赖上一轮的主题；
-        # 上一轮没有来源时不拼接
-        query = followup_query(
-            question, previous_sourced_question(usable), settings.kb_followup_max_chars
-        )
-        if chunks is None:
-            chunks = retrieve(db, scope, query, club_id, settings.kb_top_k, settings.kb_min_score)
-        now = utcnow()
-        # 平台数据不接收用户：任何角色得到的结果相同
-        sources = collect(db, query, club_id, now)
+        if selected:
+            chunks, sources = [], [selected]
+        else:
+            # 使用上一轮问题的主题匹配短追问，例如“那公告呢”。
+            query = followup_query(
+                question, previous_sourced_question(usable), settings.kb_followup_max_chars
+            )
+            if chunks is None:
+                chunks = retrieve(
+                    db, scope, query, club_id, settings.kb_top_k, settings.kb_min_score
+                )
+            sources = collect(db, query, club_id, now)
 
     return ChatPlan(
         sessions, payload, user_id, club_id, chunks, sources, history, now, llm.model, started

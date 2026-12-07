@@ -10,7 +10,7 @@ import type {
   KbDocumentContent,
   KbVisibility
 } from '@/types/ai'
-import { AI_DAILY_CHAT_LIMIT_MESSAGE } from '@/utils/constants'
+import { AI_DAILY_CHAT_LIMIT_MESSAGE, PUBLIC_ACTIVITY_STATUSES } from '@/utils/constants'
 
 import { mockDb, type MockConversation, type MockUser } from '../db'
 import {
@@ -239,6 +239,38 @@ interface ChatPlan {
   failing: boolean
 }
 
+function selectedPlatformReference(value: unknown, clubId: string): AiReference | null {
+  if (value === undefined) return null
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new MockError(1003, '请求参数不完整、格式错误或超出允许范围')
+  }
+  const source = value as Record<string, unknown>
+  const type = source.type
+  const id = readString(source, 'id')
+  if (
+    (type !== 'club' && type !== 'activity') ||
+    !id ||
+    id.length > 36 ||
+    Object.keys(source).some((key) => key !== 'type' && key !== 'id')
+  ) {
+    throw new MockError(1003, '请求参数不完整、格式错误或超出允许范围')
+  }
+  if (type === 'club') {
+    const club = mockDb.clubs.find((item) => item.id === id && (!clubId || item.id === clubId))
+    if (club) return { type, id, title: club.name, clubId: club.id }
+  } else {
+    const activity = mockDb.activities.find(
+      (item) =>
+        item.id === id &&
+        (!clubId || item.clubId === clubId) &&
+        PUBLIC_ACTIVITY_STATUSES.includes(item.status) &&
+        mockDb.clubs.some((club) => club.id === item.clubId)
+    )
+    if (activity) return { type, id, title: activity.title, clubId: activity.clubId }
+  }
+  throw new MockError(1404, '来源不存在或不可查看')
+}
+
 /** 校验与计算回答，不产生任何保存；/chat 与 /chat/stream 共用 */
 function planChat(ctx: MockContext): ChatPlan {
   const user = requireAuth(ctx)
@@ -250,6 +282,9 @@ function planChat(ctx: MockContext): ChatPlan {
   if (ctx.data.documentId !== undefined && (!documentId || documentId.length > 36)) {
     throw new MockError(1003, '请求参数不完整、格式错误或超出允许范围')
   }
+  if (documentId && ctx.data.platformSource !== undefined) {
+    throw new MockError(1003, '请求参数不完整、格式错误或超出允许范围')
+  }
   const conversationId = readString(ctx.data, 'conversationId')
   const existing = conversationId ? ownConversation(user, conversationId) : null
   const requested = readString(ctx.data, 'clubId')
@@ -258,7 +293,8 @@ function planChat(ctx: MockContext): ChatPlan {
   }
   const clubId = existing ? (existing.clubId ?? '') : requested
   if (clubId) requireClub(clubId)
-  const readable = retrievable(user, clubId)
+  const platform = selectedPlatformReference(ctx.data.platformSource, clubId)
+  const readable = platform ? [] : retrievable(user, clubId)
   const selected = documentId ? readable.find((item) => item.id === documentId) : undefined
   if (documentId && !selected) throw new MockError(1404, '文档不存在或不可查看')
   if (selected && !mockDb.kbDocumentText.get(documentId)?.trim()) {
@@ -268,15 +304,17 @@ function planChat(ctx: MockContext): ChatPlan {
   const documents = failing ? [] : selected ? [selected] : readable.slice(0, 2)
   const references: AiReference[] = failing
     ? []
-    : [
-        ...documents.map((item): AiReference => ({
-          type: 'document',
-          id: item.id,
-          docId: item.id,
-          title: item.title
-        })),
-        ...platformReferences(question, clubId)
-      ]
+    : platform
+      ? [platform]
+      : [
+          ...documents.map((item): AiReference => ({
+            type: 'document',
+            id: item.id,
+            docId: item.id,
+            title: item.title
+          })),
+          ...platformReferences(question, clubId)
+        ]
   const answer = references.length
     ? '【mock 回答】这是演示用的固定回答，未解析任何文档内容。'
     : NO_HIT_ANSWER

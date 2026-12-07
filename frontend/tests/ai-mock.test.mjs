@@ -106,10 +106,16 @@ test('document browsing orders by upload time and id, and paginates the complete
   )
   const browse = (params) => call('GET', '/api/ai/documents', token, {}, params)
   const initialPage = browse({})
-  assert.deepEqual(Array.from(initialPage.list, (item) => item.id), ['kb-new-a', 'kb-new-b', 'kb-1'])
+  assert.deepEqual(
+    Array.from(initialPage.list, (item) => item.id),
+    ['kb-new-a', 'kb-new-b', 'kb-1']
+  )
   assert.deepEqual([initialPage.page, initialPage.pageSize, initialPage.total], [1, 10, 3])
   const secondPage = browse({ page: '2', pageSize: '2' })
-  assert.deepEqual(Array.from(secondPage.list, (item) => item.id), ['kb-1'])
+  assert.deepEqual(
+    Array.from(secondPage.list, (item) => item.id),
+    ['kb-1']
+  )
   assert.deepEqual([secondPage.page, secondPage.pageSize, secondPage.total], [2, 2, 3])
   assert.equal(browse({ pageSize: 100 }).pageSize, 100)
   assert.equal(browse({ page: 4, pageSize: 2 }).list.length, 0)
@@ -284,6 +290,64 @@ test('both chat endpoints validate attachment ids and current access', () => {
     assert.throws(() => ask(student, other.id, { conversationId: result.conversationId }), notFound)
     call('DELETE', '/api/kb/documents/kb-1', owner)
     assert.throws(() => ask(student, 'kb-1'), notFound)
+  }
+})
+
+test('both chat endpoints resolve exactly the selected public platform source', () => {
+  for (const endpoint of ['/api/ai/chat', '/api/ai/chat/stream']) {
+    const { call, login, mockDb } = setup()
+    const student = login('2024001')
+    const admin = login('admin')
+    const activity = mockDb.activities[0]
+    activity.status = 'finished'
+    const platformSource = { type: 'activity', id: activity.id }
+    const ask = (token, source, fields = {}) =>
+      call('POST', endpoint, token, {
+        question: '活动怎么报名',
+        platformSource: source,
+        ...fields
+      })
+    const notFound = { code: 1404, message: '来源不存在或不可查看' }
+    const invalid = [
+      null,
+      { type: 'notice', id: activity.id },
+      { type: 'activity', id: ' ' },
+      { ...platformSource, title: '客户端标题' }
+    ]
+    for (const source of invalid) {
+      assert.throws(() => ask(student, source), { code: 1003 })
+    }
+    assert.throws(() => ask(student, platformSource, { documentId: 'kb-1' }), { code: 1003 })
+    assert.throws(() => ask(admin, { type: 'activity', id: 'missing' }), notFound)
+    const otherClub = mockDb.clubs.find((item) => item.id !== activity.clubId)
+    assert.throws(() => ask(admin, platformSource, { clubId: otherClub.id }), notFound)
+    assert.equal(mockDb.aiDailyModelUsage.size, 0)
+
+    const response = ask(student, platformSource, { clubId: activity.clubId })
+    if (response.mockStream) {
+      assert.deepEqual([response.docCount, response.platformCount], [0, 1])
+      response.start()
+    }
+    const result = response.mockStream ? response.commit() : response
+    assert.deepEqual(
+      Array.from(result.references, ({ type, id }) => [type, id]),
+      [['activity', activity.id]]
+    )
+    assert.equal(mockDb.aiAuditLogs[0].hitCount, 1)
+    assert.equal(mockDb.aiAuditLogs[0].refDocIds.length, 0)
+
+    const { conversationId } = result
+    assert.throws(
+      () => ask(student, { type: 'club', id: otherClub.id }, { conversationId }),
+      notFound
+    )
+    for (const status of ['draft', 'unpublished']) {
+      activity.status = status
+      assert.throws(() => ask(student, platformSource, { conversationId }), notFound)
+      assert.throws(() => ask(admin, platformSource), notFound)
+    }
+    mockDb.activities.shift()
+    assert.throws(() => ask(admin, platformSource), notFound)
   }
 })
 
