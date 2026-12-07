@@ -1,25 +1,47 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 
-import { getClubs } from '@/api/club'
+import { getClubDetail, getClubs } from '@/api/club'
 import type { Club } from '@/types/club'
 
 defineProps<{ label: string; disabled?: boolean }>()
 const clubId = defineModel<string>({ required: true })
 
 const clubs = ref<Club[]>([])
+const selectedClub = ref<Club>()
 const loading = ref(false)
 let latestRequest = 0
+
+const options = computed(() => {
+  const selected = selectedClub.value
+  if (selected?.id === clubId.value && !clubs.value.some((club) => club.id === selected.id)) {
+    return [selected, ...clubs.value]
+  }
+  return clubs.value
+})
+
+watch(
+  clubId,
+  async (id) => {
+    selectedClub.value = clubs.value.find((club) => club.id === id)
+    if (!id || selectedClub.value) return
+    // 从历史对话恢复时，所选社团可能不在当前下拉列表中。
+    try {
+      const club = await getClubDetail(id)
+      if (clubId.value === id) selectedClub.value = club
+    } catch {
+      // 请求层统一提示。
+    }
+  },
+  { immediate: true }
+)
 
 async function searchClubs(keyword = ''): Promise<void> {
   const request = ++latestRequest
   loading.value = true
   try {
     const { list } = await getClubs({ page: 1, pageSize: 100, keyword: keyword.trim() })
-    if (request !== latestRequest) return
-    const selected = clubs.value.find((club) => club.id === clubId.value)
-    clubs.value =
-      selected && !list.some((club) => club.id === selected.id) ? [selected, ...list] : list
+    if (request === latestRequest) clubs.value = list
   } catch {
     // 请求层统一提示，重新展开可重试。
   } finally {
@@ -46,6 +68,6 @@ function onVisibleChange(visible: boolean): void {
     :loading="loading"
     @visible-change="onVisibleChange"
   >
-    <el-option v-for="club in clubs" :key="club.id" :label="club.name" :value="club.id" />
+    <el-option v-for="club in options" :key="club.id" :label="club.name" :value="club.id" />
   </el-select>
 </template>
