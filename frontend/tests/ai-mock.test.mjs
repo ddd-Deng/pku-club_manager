@@ -30,6 +30,7 @@ function setup() {
     module,
     exports: module.exports,
     crypto: webcrypto,
+    Date,
     FormData,
     File,
     localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} }
@@ -260,4 +261,56 @@ test('references carry a type; platform sources are identical for every role and
   assert.equal(guide[0].type, 'guide')
   assert.equal(guide[0].clubId, undefined)
   assert.equal(platform(ask('2024001', '怎么使用')).length, 0) // 泛词单独出现不触发
+})
+
+test('daily quota is per account, shared by chat modes, and resets at Beijing midnight', (t) => {
+  let instant = Date.parse('2026-12-06T15:59:59.999Z')
+  t.mock.method(Date, 'now', () => instant)
+  const { call, login, mockDb } = setup()
+  const student = login('2024001')
+  const admin = login('admin')
+  const sync = '/api/ai/chat'
+  const stream = '/api/ai/chat/stream'
+  const ask = (route, token = student, data = {}) =>
+    call('POST', route, token, { question: '例会', clubId: 'c-1', ...data })
+  const usage = () => mockDb.aiDailyModelUsage.get('u-student')
+
+  assert.throws(() => ask(sync, student, { question: ' ' }), { code: 1003 })
+  assert.equal(usage(), undefined)
+  for (let attempt = 0; attempt < 18; attempt += 1) {
+    assert.ok(ask(sync).references.length > 0)
+  }
+  assert.throws(() => ask(sync, student, { question: '例会模拟故障' }), { code: 5000 })
+  assert.equal(usage().count, 19)
+
+  const last = ask(stream)
+  assert.equal(usage().count, 19)
+  last.start()
+  const { conversationId } = last.commit()
+  const yesterday = usage().day
+  assert.equal(usage().count, 20)
+
+  const exhausted = { code: 429, message: '今日个人 AI 提问额度已用完，请明天再试' }
+  assert.throws(() => ask(sync), exhausted)
+  assert.throws(() => ask(stream, student, { conversationId }).start(), exhausted)
+  const [denial] = mockDb.aiAuditLogs
+  assert.deepEqual(
+    [denial.status, denial.errorCode, denial.hitCount, denial.model],
+    ['denied', 429, 0, null]
+  )
+  assert.deepEqual(Array.from(denial.refDocIds), [])
+  assert.equal(denial.conversationId, conversationId)
+
+  for (const route of [sync, stream]) {
+    const noSources = ask(route, student, { question: '火星基地气象', clubId: 'c-2' })
+    assert.match(noSources.answer, /没有找到相关内容/)
+    assert.equal(usage().count, 20)
+  }
+  assert.ok(ask(sync, admin).references.length > 0)
+  assert.equal(mockDb.aiDailyModelUsage.get('u-admin').count, 1)
+
+  instant += 1
+  assert.ok(ask(sync).references.length > 0)
+  assert.equal(usage().count, 1)
+  assert.notEqual(usage().day, yesterday)
 })

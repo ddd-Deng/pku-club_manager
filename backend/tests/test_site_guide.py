@@ -3,6 +3,7 @@
 import pytest
 
 from app import documents, site_guide
+from app.config import Settings
 from app.routes import clubs, venues
 from app.schemas import AiChatPayload, ApplyPayload, RegisterPayload
 from app.site_guide import GUIDE_CHARS, GUIDE_LIMIT, SECTIONS, match
@@ -71,6 +72,8 @@ def test_numbers_and_rules_match_the_code():
     assert all(ext.lstrip(".") in BODY["guide-ai"] for ext in documents.EXTENSIONS)
     assert limit(AiChatPayload, "question", "max_length") == 500
     assert "500 字" in BODY["guide-ai"]
+    assert Settings.model_fields["llm_user_daily_limit"].default == 20
+    assert "每天可调用模型 20 次，北京时间零点重置" in BODY["guide-ai"]
 
 
 def test_visibility_labels_match_the_frontend_text():

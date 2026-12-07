@@ -14,10 +14,12 @@ import anyio
 from fastapi import APIRouter, Query, Request, Response
 from fastapi.responses import StreamingResponse
 from sqlalchemy import and_, delete, func, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 from starlette.concurrency import run_in_threadpool
 
 from app import audit
+from app.ai_quota import QuotaExceeded, consume_daily_quota
 from app.common import BusinessError, fail, ok, page_result, utcnow
 from app.documents import join_text_chunks
 from app.llm_client import ChatModel, LLMError, is_truncated
@@ -156,7 +158,7 @@ class ChatPlan:
             self.payload.question, self.chunks, self.history, self.sources, self.now
         )
 
-    def log(self, status: audit.Status, **fields) -> None:
+    def log(self, status: audit.Status, *, prompt_sent: bool = True, **fields) -> None:
         """写一条审计；每次问答至多一条，重复调用被忽略。"""
         if self.logged:
             return
@@ -168,9 +170,11 @@ class ChatPlan:
             club_id=self.club_id,
             question_length=len(self.payload.question),
             # 送入模型的来源总数（知识库片段 + 平台来源）；ref_doc_ids 只记录知识库文档
-            hit_count=self.source_count,
-            ref_doc_ids=list(dict.fromkeys(chunk.document_id for chunk in self.chunks)),
-            model=self.model if self.needs_model else None,
+            hit_count=self.source_count if prompt_sent else 0,
+            ref_doc_ids=list(dict.fromkeys(chunk.document_id for chunk in self.chunks))
+            if prompt_sent
+            else [],
+            model=self.model if prompt_sent and self.needs_model else None,
             status=status,
             latency_ms=audit.elapsed_ms(self.started),
             **{"conversation_id": self.payload.conversation_id, **fields},
@@ -232,6 +236,13 @@ def prepare_chat(request: Request, payload: AiChatPayload) -> ChatPlan:
     )
 
 
+def prepare_model_call(plan: ChatPlan, user_limit: int) -> list[dict[str, str]]:
+    """构造提示词后占用一次额度；读取模型期间不持有数据库事务。"""
+    messages = plan.messages()
+    consume_daily_quota(plan.sessions, plan.user_id, user_limit)
+    return messages
+
+
 def model_failed(plan: ChatPlan, **usage) -> NoReturn:
     """模型调用失败（含流式中途失败）：记一条审计并返回 5000。"""
     plan.log("error", error_code=5000, **usage)
@@ -282,7 +293,14 @@ def chat(payload: AiChatPayload, request: Request):
     content, usage = None, {}
     if plan.needs_model:
         try:
-            result = request.app.state.llm.chat(plan.messages())
+            messages = prepare_model_call(plan, request.app.state.settings.llm_user_daily_limit)
+            result = request.app.state.llm.chat(messages)
+        except QuotaExceeded as error:
+            plan.log("denied", prompt_sent=False, error_code=error.code)
+            raise
+        except SQLAlchemyError:
+            plan.log("error", prompt_sent=False, error_code=5000)
+            raise
         except LLMError:
             model_failed(plan)
         content = result.content
@@ -303,22 +321,26 @@ async def blocking(function: Callable, *args, **kwargs):
         return await run_in_threadpool(partial(function, *args, **kwargs))
 
 
-async def pump_model(llm: ChatModel, plan: ChatPlan, queue: asyncio.Queue) -> None:
+async def pump_model(
+    llm: ChatModel, messages: Sequence[dict[str, str]], queue: asyncio.Queue, started: asyncio.Event
+) -> None:
     """把上游的流读进队列，使主循环可以在等待期间发心跳；错误作为队列里的一项传出。"""
     try:
-        async for chunk in llm.stream(plan.messages()):
+        started.set()
+        async for chunk in llm.stream(messages):
             await queue.put(chunk)
         await queue.put(None)
     except Exception as error:
         await queue.put(error)
 
 
-async def chat_events(llm: ChatModel, plan: ChatPlan) -> AsyncIterator[str]:
+async def chat_events(llm: ChatModel, plan: ChatPlan, user_limit: int) -> AsyncIterator[str]:
     """/chat/stream 的事件流。流开始后的失败只能用 error 事件表达；审计恰好一条。"""
     usage: dict = {}
     finish_reason = None
     hold, parts = CitationHold(), []
     queue: asyncio.Queue = asyncio.Queue()
+    pump_started = asyncio.Event()
     pump = None
     try:
         yield sse(
@@ -329,7 +351,8 @@ async def chat_events(llm: ChatModel, plan: ChatPlan) -> AsyncIterator[str]:
                 "platformCount": len(plan.sources),
             },
         )
-        pump = asyncio.create_task(pump_model(llm, plan, queue))
+        messages = await run_in_threadpool(prepare_model_call, plan, user_limit)
+        pump = asyncio.create_task(pump_model(llm, messages, queue, pump_started))
         yield sse("status", {"stage": "generating"})
         while True:
             try:
@@ -358,15 +381,18 @@ async def chat_events(llm: ChatModel, plan: ChatPlan) -> AsyncIterator[str]:
             await blocking(model_failed, plan, **usage)
         except BusinessError as error:
             yield sse("error", {"code": error.code, "message": error.message})
+    except QuotaExceeded as error:
+        await blocking(plan.log, "denied", prompt_sent=False, error_code=error.code)
+        yield sse("error", {"code": error.code, "message": error.message})
     except BusinessError as error:  # finish_chat 已经记过审计
         yield sse("error", {"code": error.code, "message": error.message})
     except (GeneratorExit, asyncio.CancelledError):
         # 客户端中途断开：不保存回答；同步写审计，此时不能再等待
-        plan.log("error", error_code=CLIENT_CLOSED)
+        plan.log("error", prompt_sent=pump_started.is_set(), error_code=CLIENT_CLOSED)
         raise
     except Exception as error:
         logger.error("流式问答异常：%s", type(error).__name__)
-        plan.log("error", error_code=5000)
+        plan.log("error", prompt_sent=pump_started.is_set(), error_code=5000)
         yield sse("error", {"code": 5000, "message": UNAVAILABLE})
     finally:
         if pump is not None:
@@ -396,7 +422,7 @@ async def chat_stream(payload: AiChatPayload, request: Request):
     if not plan.needs_model:
         return ok(await run_in_threadpool(finish_chat, plan, None, {}))
     return EventStreamResponse(
-        chat_events(request.app.state.llm, plan),
+        chat_events(request.app.state.llm, plan, request.app.state.settings.llm_user_daily_limit),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )

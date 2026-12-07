@@ -220,7 +220,7 @@ SSH 隧道提示端口已占用时，先检查是否已有隧道运行。若数�
 
 ## 实现状态与协作
 
-- 后端已实现 58 个接口，覆盖认证、个人中心、社团、活动、场地物资预约、通知、连通性测试、管理员账号管理与社长任命，以及知识库与 AI 问答（需迁移 0004，问答另需配置模型密钥）。
+- 后端已实现 58 个接口，覆盖认证、个人中心、社团、活动、场地物资预约、通知、连通性测试、管理员账号管理与社长任命，以及知识库与 AI 问答（数据库升级至 0005，问答另需配置模型密钥）。
 - 前端已实现登录注册、首页、社团广场、社团详情、活动详情、申请入社、个人中心、社团管理后台五个分区（资料 / 活动 / 招新审核 / 成员 / 场地物资预约）与连通性页面；搜索仅有 mock 后端。AI 问答页面与浮窗、社团知识库管理、系统管理员的知识库与 AI 审计页面已实现（待审核）；消息通知页面状态见 frontend/README.md。 系统管理员账号管理、社长任命与本人改密功能也已保留。
 - 邮件找回、真实搜索后端尚未实现。AI 问答的配置、限制与手工检查见 [docs/api.md](./docs/api.md) 第 7 章、[docs/deployment-limits.md](./docs/deployment-limits.md) 和 [docs/ai-smoke-test.md](./docs/ai-smoke-test.md)。
 
@@ -247,7 +247,7 @@ python3 ~/campus-club-web/server_web.py stop
 
 服务器上的网站默认没有模型密钥，AI 页面会显示“AI 功能暂未启用”。模型配置放在服务器上的一个私有文件 `~/campus-club-web/llm.env`，由 `server_web.py` 在启动网站时读取；它**不在仓库里**，每次自动部署重启网站后依然有效。
 
-文件格式是每行一个 `名字=值`，只认下面这些名字，其他一律忽略（所以它改不了数据库地址或 token 密钥）：`LLM_API_KEY`、`LLM_BASE_URL`、`LLM_MODEL`、`LLM_REASONING_EFFORT`、`LLM_MAX_TOKENS`、`LLM_TIMEOUT_SECONDS`、`LLM_STREAM_MAX_SECONDS`。**文件权限必须是 600**，否则会被忽略并在 `website.log` 里写一行提示。日志只记录读到了哪些名字，不记录值。
+文件格式为每行一个 `名字=值`，只接受 `LLM_API_KEY`、`LLM_BASE_URL`、`LLM_MODEL`、`LLM_REASONING_EFFORT`、`LLM_MAX_TOKENS`、`LLM_TIMEOUT_SECONDS`、`LLM_STREAM_MAX_SECONDS` 和 `LLM_USER_DAILY_LIMIT`。数据库地址和 token 密钥由脚本另行配置。文件权限必须是 `600`，权限过宽时脚本会忽略该文件并写入 `website.log`。读取日志只包含配置名称。
 
 在服务器上创建（密钥只在终端里输入，不要发群里，也不要写进仓库）：
 

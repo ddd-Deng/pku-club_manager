@@ -67,6 +67,7 @@ export const KB_PRIVACY_NOTICE =
 
 /** 提问字数上限，与 docs/api.md 7.4 一致 */
 export const AI_QUESTION_MAX_LENGTH = 500
+export const AI_DAILY_CHAT_LIMIT_MESSAGE = '今日个人 AI 提问额度已用完，请明天再试'
 
 /** AI 审计动作与结果中文名 */
 export const AI_AUDIT_ACTION_LABELS: Record<AiAuditAction, string> = {
@@ -84,7 +85,8 @@ export const AI_AUDIT_STATUS_LABELS: Record<AiAuditStatus, string> = {
   error: '异常'
 }
 
-/** 审计错误码里有固定含义的取值：499 是流式问答中途断开（docs/api.md 7.4.1），其余显示数字 */
+/** 审计错误码的常用含义 */
 export const AI_AUDIT_ERROR_CODE_LABELS: Record<number, string> = {
+  429: '个人提问额度已用完',
   499: '客户端中断'
 }

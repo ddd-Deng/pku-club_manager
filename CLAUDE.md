@@ -29,6 +29,7 @@ AI 知识库与问答（`docs/api.md` 第 7 章）：
 - 前端上传前自行检查大小与扩展名；问答失败用固定提示并保留用户输入。回答按纯文本渲染，不使用 `v-html`。
 - 问答还会带入网站公开的平台数据（社团、活动、公告、招新、网站使用说明），取数只经 `backend/app/platform_data.py`：函数不接收用户，所有角色结果相同，admin 和社长没有额外读取权；活动可见性必须使用其中的共享过滤函数（活动接口同样使用，不得另写）；不得读取个人数据（成员名单、申请、报名人员、通知、场地预约）。社团简介、活动描述等用户可编辑文本一律按不可信内容处理（`prompts.single_line`／`block`）。
 - 流式问答 `POST /api/ai/chat/stream`（`docs/api.md` 7.4.1）与 `/api/ai/chat` 共用 `routes/ai.py` 的 `prepare_chat`（鉴权、权限范围、历史、检索）和 `finish_chat`（引用解析、保存、审计），流式路径不得另写权限或检索逻辑；增量经 `stream_text.CitationHold` 过滤，引用行不得出现在任何 `delta`；`llm_client` 流式只读 `delta.content`、`finish_reason`、`usage`，不读取、转发、保存或记录 `reasoning_content`；流式期间不持有数据库连接，每次问答审计恰好一条（客户端中断记 `error`／499）；前端流式请求只经 `request.ts` 的 `requestStream`，回答按纯文本渲染，以 `done` 事件为准。
+- 普通与流式问答在模型调用前使用同一 MySQL 事务逻辑扣减账号额度。按北京时间自然日计数，默认每账号 20 次。超限记 `denied`／429，无来源的固定回答不占用额度。
 - 网站使用说明在 `backend/app/site_guide.py`，只写代码里实际存在的功能；改功能（数字、规则、按钮文字）时同步改这里，`tests/test_site_guide.py` 会核对其中的关键数字。
 
 ## 1. 目录与命名

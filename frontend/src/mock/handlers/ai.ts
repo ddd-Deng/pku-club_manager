@@ -10,6 +10,7 @@ import type {
   KbDocumentContent,
   KbVisibility
 } from '@/types/ai'
+import { AI_DAILY_CHAT_LIMIT_MESSAGE } from '@/utils/constants'
 
 import { mockDb, type MockConversation, type MockUser } from '../db'
 import {
@@ -28,6 +29,8 @@ const LEVELS: Record<KbVisibility, number> = { public: 1, member: 2, officer: 3,
 const MEMBER_LEVELS = { member: 2, officer: 3, owner: 4 } as const
 const EXTENSIONS = ['.pdf', '.docx', '.md', '.txt']
 const MAX_FILE_SIZE = 10 * 1024 * 1024
+const DAILY_MODEL_LIMIT = 20
+const beijingDay = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai' })
 const NO_HIT_ANSWER =
   '抱歉，在你有权查看的资料里没有找到相关内容。可以换个问法，或直接向社团负责人询问。'
 /** mock 专用：问题中含该词时模拟模型服务异常，便于手工检查失败提示 */
@@ -278,6 +281,23 @@ function recordFailure(plan: ChatPlan): void {
   })
 }
 
+/** Mock 的同步和流式问答共用同一个账号额度，在开始生成时计数。 */
+function reserveModelCall(plan: ChatPlan): void {
+  const previous = mockDb.aiDailyModelUsage.get(plan.user.id)
+  const day = beijingDay.format(Date.now())
+  const count = previous?.day === day ? previous.count : 0
+  if (count >= DAILY_MODEL_LIMIT) {
+    record(plan.user, 'chat', 'denied', {
+      clubId: plan.clubId || null,
+      conversationId: plan.existing?.id ?? null,
+      questionLength: plan.question.length,
+      errorCode: 429
+    })
+    throw new MockError(429, AI_DAILY_CHAT_LIMIT_MESSAGE)
+  }
+  mockDb.aiDailyModelUsage.set(plan.user.id, { day, count: count + 1 })
+}
+
 /** 保存一问一答并记审计；流式只在正常结束时调用 */
 function commitChat(plan: ChatPlan): AiChatResult {
   const { user, question, clubId, existing, documents, references, answer } = plan
@@ -322,6 +342,7 @@ function commitChat(plan: ChatPlan): AiChatResult {
 
 mockRoute('POST', '/api/ai/chat', (ctx): AiChatResult => {
   const plan = planChat(ctx)
+  if (plan.failing || plan.references.length > 0) reserveModelCall(plan)
   if (plan.failing) {
     recordFailure(plan)
     throw new MockError(5000, 'AI 服务暂时不可用')
@@ -340,6 +361,7 @@ mockRoute('POST', '/api/ai/chat/stream', (ctx): AiChatResult | MockStreamPlan =>
     mockStream: true,
     docCount: plan.documents.length,
     platformCount: plan.references.length - plan.documents.length,
+    start: () => reserveModelCall(plan),
     text: plan.failing ? '【mock 回答】正在生成…' : plan.answer,
     failure: plan.failing
       ? { code: 5000, message: 'AI 服务暂时不可用', record: () => recordFailure(plan) }

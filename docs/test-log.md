@@ -338,6 +338,13 @@ docker rm -f -v campus-club-ai-test
 - 结果：后端全量 `pytest` 在 Python 3.11 与 3.12 下各 **519 通过**（原 509 + 新增 10）；`ruff check`、`ruff format --check` 对 `scripts/server_web.py` 与新测试通过。顺带发现 `scripts/dev.py` 有一处既有的导入排序提示（`ruff check ../scripts`），不是本次改动，也不在 CI 检查范围内，未处理。
 - 未验证：真实服务器上的行为（见 `docs/ai-dev-log.md`）。
 
+## 2026-12-07 · 个人每日提问额度（AI 执行）
+
+- 在本机独立 MySQL 8.4.13 `campus_club_test` 应用迁移 `0005`，用假模型验证同账号竞争、不同账号独立、北京时间换日、同步与流式共用额度、上游失败、无来源及断开时机。首轮全量暴露出既有表数量断言，更新到 19 张后复测 **522 项通过**，2 项 Linux 专用测试跳过。
+- Ruff、格式检查和服务器配置白名单的本地烟测通过。为运行 Windows 下的全量 pytest，临时缩短了包含空白 DOCX 二进制参数的用例 ID。
+- 前端 lint、类型检查、构建和 47 项自动化测试通过。无头 Chrome mock 检查覆盖第 20 次成功、第 21 次保留草稿并提示、新建对话沿用额度、无来源回复，以及第二个账号独立使用额度。
+- 与 `feature/ai-document-attachments` 的试合并无冲突，合成版本在同一独立 MySQL 上通过 16 项附件、额度与断流回归。验收完成后停止临时 MySQL，删除本次测试密码，并将临时目录移入回收站。
+
 ## 2026-12-07 · 文档检索与问答范围（AI 执行）
 
 - 前端 `lint`、`type-check`、`build` 通过。`admin-mock`、`ai-mock`、`ai-ui`、`ai-stream` 共 40 项通过。新增测试覆盖正文匹配前的权限和范围过滤、首问与续聊的范围、停止首问后保留范围。

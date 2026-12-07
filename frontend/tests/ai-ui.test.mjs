@@ -176,6 +176,10 @@ test('error messages never expose technical details', async () => {
     assert.match(chatErrorMessage(error), /^(AI 服务暂时不可用|网络异常或响应超时)，请稍后重试$/)
   }
   assert.equal(chatErrorMessage(new ApiError(1404, '对话不存在')), '对话不存在')
+  assert.equal(
+    chatErrorMessage(new ApiError(429, 'Too Many Requests')),
+    '今日个人 AI 提问额度已用完，请明天再试'
+  )
 })
 
 test('files are checked for type and size before uploading', async () => {
@@ -212,8 +216,9 @@ test('reference tags show their type and only link to pages that exist', async (
   assert.equal(referenceRoute({ type: 'guide', id: 'g-1', title: '报名活动' }), null)
 })
 
-test('audit error codes: 499 reads as client interrupted, others stay numeric', async () => {
+test('audit labels identify an exhausted quota and client interruption', async () => {
   const { formatAuditErrorCode } = await setup()
+  assert.equal(formatAuditErrorCode(429), '个人提问额度已用完')
   assert.equal(formatAuditErrorCode(499), '客户端中断')
   assert.equal(formatAuditErrorCode(5000), 5000)
   assert.equal(formatAuditErrorCode(null), '—')

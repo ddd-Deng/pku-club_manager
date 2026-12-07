@@ -26,13 +26,15 @@ def test_reads_the_allowed_names_and_strips_quotes_and_comments(tmp_path, capsys
     path = write(
         tmp_path,
         "# 注释\n\nLLM_API_KEY=" + SECRET + "\nLLM_BASE_URL = 'https://llm.invalid/v1'\n"
-        'LLM_MODEL="fake-model"\nLLM_REASONING_EFFORT=low\nnot a setting\n',
+        'LLM_MODEL="fake-model"\nLLM_REASONING_EFFORT=low\n'
+        "LLM_USER_DAILY_LIMIT=20\nnot a setting\n",
     )
     assert server.load_llm_env(path) == {
         "LLM_API_KEY": SECRET,
         "LLM_BASE_URL": "https://llm.invalid/v1",
         "LLM_MODEL": "fake-model",
         "LLM_REASONING_EFFORT": "low",
+        "LLM_USER_DAILY_LIMIT": "20",
     }
     assert SECRET not in capsys.readouterr().out  # 输出里只有名字，没有值
 

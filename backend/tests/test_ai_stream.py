@@ -5,6 +5,8 @@
 
 import asyncio
 import json
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 
 import httpx
 import pytest
@@ -22,6 +24,8 @@ pytestmark = pytest.mark.mysql
 
 NO_HIT = "抱歉，在你有权查看的资料里没有找到相关内容。可以换个问法，或直接向社团负责人询问。"
 UNAVAILABLE = "AI 服务暂时不可用"
+QUOTA_EXHAUSTED = "今日个人 AI 提问额度已用完，请明天再试"
+CHAT_URL = "/api/ai/chat"
 URL = "/api/ai/chat/stream"
 
 
@@ -345,6 +349,68 @@ def test_no_database_connection_is_held_while_streaming(client, sessions, llm, t
     assert seen == [0]
 
 
+# ---- 两种问答共用个人额度 ----------------------------------------------------
+
+
+def test_stream_is_denied_while_sync_request_holds_the_last_slot(library, tokens):
+    started, release = Event(), Event()
+
+    class HoldingLLM(FakeLLM):
+        def chat(self, messages):
+            started.set()
+            assert release.wait(timeout=5), "同步模型调用未及时释放"
+            return super().chat(messages)
+
+    llm = HoldingLLM()
+    with make_client(library, llm, llm_user_daily_limit=1) as limited:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            first = pool.submit(post, limited, tokens["student"], path=CHAT_URL)
+            try:
+                assert started.wait(timeout=5), "同步问答未开始调用模型"
+                _, events = stream_ok(limited, tokens["student"])
+                assert events == [
+                    ("status", {"stage": "retrieved", "docCount": 1, "platformCount": 0}),
+                    ("error", {"code": 429, "message": QUOTA_EXHAUSTED}),
+                ]
+                assert not llm.stream_started and counts(library) == (0, 0)
+            finally:
+                release.set()
+            expect_json(first.result(timeout=5), 200, 0)
+
+        assert len(llm.calls) == 1 and counts(library) == (1, 2)
+        (denied,) = [row for row in audits(library) if row.status == "denied"]
+        assert (denied.error_code, denied.hit_count, denied.ref_doc_ids, denied.model) == (
+            429,
+            0,
+            [],
+            None,
+        )
+        _, events = stream_ok(limited, tokens["owner"])
+        assert final(events)["answer"] == llm.answer
+
+
+def test_failed_stream_consumes_one_slot_but_no_source_and_invalid_input_do_not(
+    library, llm, tokens
+):
+    with make_client(library, llm, llm_user_daily_limit=1) as limited:
+        token = tokens["student"]
+        expect_json(post(limited, token, ""), 200, 1003)
+        expect_json(post(limited, token, "火星基地气象"), 200, 0)
+        assert not llm.calls
+
+        llm.error = True
+        _, events = stream_ok(limited, token)
+        assert events[-1] == ("error", {"code": 5000, "message": UNAVAILABLE})
+        response = expect_json(post(limited, token, path=CHAT_URL), 429, 429)
+        assert response == {"code": 429, "data": None, "message": QUOTA_EXHAUSTED}
+        assert len(llm.calls) == 1 and counts(library) == (1, 2)
+        assert sorted((row.status, row.error_code) for row in audits(library)) == [
+            ("denied", 429),
+            ("error", 5000),
+            ("no_hit", None),
+        ]
+
+
 # ---- 与 /chat 的一致性 ------------------------------------------------------
 
 
@@ -525,8 +591,10 @@ def scope_for(token, body: bytes, spec: str):
     }
 
 
-async def drive(app, token, spec, *, leave_after_delta: bool, after=None) -> list[dict]:
-    """直接驱动 ASGI 应用：读到第一个增量后模拟客户端离开。"""
+async def drive(
+    app, token, spec, *, leave_after_delta: bool, after=None, drop_status: str | None = None
+) -> list[dict]:
+    """直接驱动 ASGI 应用，发送进度不成功或收到第一个增量后模拟离开。"""
     body = json.dumps({"question": "社团例会时间"}).encode()
     sent: list[dict] = []
     gone = asyncio.Event()
@@ -541,10 +609,13 @@ async def drive(app, token, spec, *, leave_after_delta: bool, after=None) -> lis
         return {"type": "http.disconnect"}
 
     async def send(message):
-        if gone.is_set() and spec == "2.4":
+        chunk = message.get("body", b"")
+        if (gone.is_set() and spec == "2.4") or (
+            drop_status and f'"stage": "{drop_status}"'.encode() in chunk
+        ):
             raise OSError("client gone")
         sent.append(message)
-        if leave_after_delta and b"event: delta" in message.get("body", b""):
+        if leave_after_delta and b"event: delta" in chunk:
             gone.set()
 
     try:
@@ -581,6 +652,37 @@ def test_client_disconnect_saves_nothing_audits_once_and_closes_upstream(
     assert (row.status, row.error_code, row.hit_count) == ("error", 499, 1)
     assert row.prompt_tokens is None and row.completion_tokens is None
     assert llm.stream_closed
+
+
+@pytest.mark.parametrize("disconnect_at", ["retrieved", "generating", "delta"])
+def test_stream_disconnect_costs_quota_only_after_admission(library, llm, tokens, disconnect_at):
+    llm.pieces, llm.stall_after = ["社团例会", "每周三。"], 1
+    token = tokens["student"]
+    started = disconnect_at == "delta"
+    with make_client(library, llm, llm_user_daily_limit=1) as limited:
+        asyncio.run(
+            drive(
+                limited.app,
+                token,
+                "2.4",
+                leave_after_delta=started,
+                drop_status=None if started else disconnect_at,
+            )
+        )
+        assert counts(library) == (0, 0)
+        assert llm.stream_started is started
+        (row,) = audits(library)
+        assert (row.status, row.error_code) == ("error", 499)
+        assert (row.hit_count, row.ref_doc_ids, row.model) == (
+            (1, ["open"], llm.model) if started else (0, [], None)
+        )
+        assert llm.stream_closed is started
+        response = post(limited, token, path=CHAT_URL)
+        if disconnect_at == "retrieved":
+            expect_json(response, 200, 0)
+        else:
+            expect_json(response, 429, 429)
+        assert len(llm.calls) == (0 if disconnect_at == "generating" else 1)
 
 
 def test_full_stream_driven_directly_ends_with_done_and_one_audit(client, sessions, llm, tokens):

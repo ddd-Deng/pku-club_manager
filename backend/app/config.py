@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     llm_timeout_seconds: float = Field(default=60, gt=0)
     # 流式问答从发出请求到结束的总时长上限（秒）；单次读取超时仍用 llm_timeout_seconds
     llm_stream_max_seconds: float = Field(default=120, gt=0)
+    llm_user_daily_limit: int = Field(default=20, ge=1)
     # 全文检索相关度须大于该值
     kb_min_score: float = Field(default=0, ge=0)
     # 问答时送入提示词的片段数
