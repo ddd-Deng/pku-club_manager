@@ -29,6 +29,7 @@ const compiled = await build({
     export { checkKbFile } from './src/utils/kbFile';
     export { referenceRoute, referenceText } from './src/utils/aiReference';
     export { formatAuditErrorCode } from './src/utils/format';
+    export { setToken } from './src/utils/storage';
     export { mockDb } from './src/mock/db';`,
     resolveDir: directory,
     loader: 'ts'
@@ -64,10 +65,13 @@ async function setup(account = '2024001') {
 }
 
 test('a failed question stays in the input with a friendly message and no toast', async () => {
-  const { chat } = await setup()
+  const { chat, mockDb } = await setup()
+  const document = mockDb.kbDocuments[0]
+  assert.equal(chat.attachDocument(document), true)
   chat.draft = '请模拟故障'
   await chat.send()
   assert.equal(chat.draft, '请模拟故障')
+  assert.equal(chat.attachment?.id, document.id)
   assert.equal(chat.sendError, 'AI 服务暂时不可用，请稍后重试')
   assert.equal(chat.messages.length, 0)
   assert.equal(chat.sending, false)
@@ -98,6 +102,7 @@ test('a successful question clears the input and can be continued, switched and 
 
 test('a first question fixes the club scope and reopening restores it for follow-ups', async () => {
   const { chat, mockDb } = await setup()
+  const document = mockDb.kbDocuments[0]
   chat.setClubId('c-1')
   chat.draft = '例会什么时候举行'
   await chat.send()
@@ -105,11 +110,20 @@ test('a first question fixes the club scope and reopening restores it for follow
   assert.equal(mockDb.aiConversations.find((item) => item.id === id)?.clubId, 'c-1')
   chat.setClubId('c-2')
   assert.equal(chat.clubId, 'c-1')
+  assert.equal(chat.attachDocument({ ...document, clubId: 'c-2' }), false)
+  assert.equal(chat.attachDocument(document), true)
 
   chat.startNew()
   assert.equal(chat.clubId, '')
+  assert.equal(chat.attachment, null)
+  assert.equal(chat.attachDocument(document), true)
   chat.setClubId('c-2')
-  await chat.openConversation(id)
+  assert.equal(chat.attachment, null)
+  assert.equal(chat.attachDocument({ ...document, clubId: 'c-2' }), true)
+  const opened = chat.openConversation(id)
+  assert.equal(chat.attachment, null)
+  assert.equal(chat.attachDocument(document), false)
+  await opened
   assert.equal(chat.clubId, 'c-1')
   chat.draft = '地点呢'
   await chat.send()
@@ -117,32 +131,65 @@ test('a first question fixes the club scope and reopening restores it for follow
   assert.equal(chat.messages.length, 4)
   assert.equal(mockDb.aiConversations.find((item) => item.id === id)?.messages.length, 4)
 
+  assert.equal(chat.attachDocument(document), true)
   await chat.removeConversation(id)
   assert.equal(chat.clubId, '')
+  assert.equal(chat.attachment, null)
 })
 
-test('stopping the first scoped question leaves the scope and question available to retry', async () => {
+test('attaching replaces the draft document and sends it for only one question', async () => {
   const { chat, mockDb } = await setup()
+  const first = mockDb.kbDocuments[0]
+  const selected = { ...first, id: 'kb-selected', title: '指定附件.txt' }
+  mockDb.kbDocuments.push({ ...first, id: 'kb-other' }, selected)
+  mockDb.kbDocumentText.set(selected.id, '这是本轮选定的资料。')
+
+  assert.equal(chat.attachDocument(first), true)
+  assert.equal(chat.attachDocument(selected), true)
+  assert.deepEqual(chat.attachment, { id: selected.id, clubId: selected.clubId, title: selected.title })
+  chat.removeAttachment()
+  assert.equal(chat.attachment, null)
+  assert.equal(chat.attachDocument(selected), true)
+  chat.draft = '请概括这份材料'
+  await chat.send()
+  assert.ok(chat.messages.at(-1).references.some((item) => item.docId === selected.id))
+  assert.equal(chat.attachment, null)
+  assert.equal(chat.clubId, '')
+
+  chat.draft = '继续聊聊'
+  await chat.send()
+  assert.equal(chat.messages.length, 4)
+  assert.ok(!chat.messages.at(-1).references.some((item) => item.docId === selected.id))
+})
+
+test('stopping the first scoped question keeps its scope, attachment and draft', async () => {
+  const { chat, mockDb } = await setup()
+  const document = mockDb.kbDocuments[0]
   chat.setClubId('c-1')
+  assert.equal(chat.attachDocument(document), true)
   chat.draft = '例会什么时候举行'
   const pending = chat.send()
   chat.setClubId('c-2')
+  assert.equal(chat.attachDocument(document), false)
   chat.stop()
   await pending
   assert.equal(chat.activeId, '')
   assert.equal(chat.clubId, 'c-1')
+  assert.equal(chat.attachment?.id, document.id)
   assert.equal(chat.draft, '例会什么时候举行')
   assert.equal(mockDb.aiConversations.length, 0)
   chat.setClubId('c-2')
   assert.equal(chat.clubId, 'c-2')
+  assert.equal(chat.attachment, null)
 })
 
 test('switching accounts clears chat state and drops responses still in flight', async () => {
-  const { chat, user } = await setup()
+  const { chat, mockDb, user } = await setup()
   chat.setClubId('c-1')
   chat.draft = '例会什么时候举行'
   await chat.send()
   chat.widgetOpen = true
+  assert.equal(chat.attachDocument(mockDb.kbDocuments[0]), true)
   chat.draft = '尚未返回的问题'
   const pending = chat.send()
   await user.logout()
@@ -151,7 +198,25 @@ test('switching accounts clears chat state and drops responses still in flight',
     [chat.activeId, chat.messages.length, chat.conversations.length, chat.draft, chat.clubId],
     ['', 0, 0, '', '']
   )
+  assert.equal(chat.attachment, null)
   assert.deepEqual([chat.sending, chat.widgetOpen, chat.pendingQuestion], [false, false, ''])
+})
+
+test('a token changed in another tab cannot send an old draft or attachment', async () => {
+  const { chat, mockDb, setToken } = await setup()
+  const document = mockDb.kbDocuments[0]
+  assert.equal(chat.attachDocument(document), true)
+  chat.draft = '这个问题属于之前的账号'
+  const nextUser = mockDb.users.find((user) => user.studentNo === '2021002')
+  nextUser.token = 'mock-other-tab-session'
+  setToken(nextUser.token)
+
+  await chat.send()
+  assert.equal(mockDb.aiConversations.length, 0)
+  assert.equal(mockDb.aiAuditLogs.length, 0)
+  assert.equal(chat.draft, '')
+  assert.equal(chat.attachment, null)
+  assert.equal(chat.attachDocument(document), false)
 })
 
 test('blank or overlong questions are not sent', async () => {

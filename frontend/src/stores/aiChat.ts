@@ -4,13 +4,17 @@ import { computed, ref, watch } from 'vue'
 import * as aiApi from '@/api/ai'
 import { useAiStream } from '@/composables/useAiStream'
 import { useUserStore } from '@/stores/user'
-import type { AiConversation, AiMessage } from '@/types/ai'
+import type { AiConversation, AiMessage, KbDocument } from '@/types/ai'
 import { AI_QUESTION_MAX_LENGTH } from '@/utils/constants'
+import { getToken } from '@/utils/storage'
 
 const PAGE_SIZE = 20
 
+type ChatAttachment = Readonly<Pick<KbDocument, 'id' | 'clubId' | 'title'>>
+
 /** 问答面板状态：浮窗与 /ai 页面共用 */
 export const useAiChatStore = defineStore('aiChat', () => {
+  const userStore = useUserStore()
   const widgetOpen = ref(false)
 
   const conversations = ref<AiConversation[]>([])
@@ -28,6 +32,8 @@ export const useAiChatStore = defineStore('aiChat', () => {
   let detailRequest = 0
 
   const draft = ref('')
+  const attachedDocument = ref<ChatAttachment | null>(null)
+  const attachment = computed(() => attachedDocument.value)
   const pendingQuestion = ref('')
   const sending = ref(false)
   const sendError = ref('')
@@ -43,6 +49,7 @@ export const useAiChatStore = defineStore('aiChat', () => {
     detailRequest += 1
     activeId.value = ''
     selectedClubId.value = ''
+    attachedDocument.value = null
     messages.value = []
     messagesLoading.value = false
     messagesError.value = ''
@@ -51,7 +58,30 @@ export const useAiChatStore = defineStore('aiChat', () => {
   }
 
   function setClubId(id: string): void {
-    if (!activeId.value && !sending.value) selectedClubId.value = id
+    if (activeId.value || sending.value) return
+    selectedClubId.value = id
+    if (id && attachedDocument.value && attachedDocument.value.clubId !== id) {
+      attachedDocument.value = null
+    }
+  }
+
+  /** 请求层读取共享的登录 token。其他标签页换号时，旧问答状态不能用于新账号。 */
+  function checkSession(): boolean {
+    if (userStore.token && userStore.token === getToken()) return true
+    reset()
+    return false
+  }
+
+  function attachDocument(document: ChatAttachment): boolean {
+    if (!checkSession() || sending.value || messagesLoading.value) return false
+    if (selectedClubId.value && document.clubId !== selectedClubId.value) return false
+    const { id, clubId, title } = document
+    attachedDocument.value = Object.freeze({ id, clubId, title })
+    return true
+  }
+
+  function removeAttachment(): void {
+    if (!sending.value) attachedDocument.value = null
   }
 
   function reset(): void {
@@ -95,6 +125,7 @@ export const useAiChatStore = defineStore('aiChat', () => {
     const request = ++detailRequest
     activeId.value = id
     selectedClubId.value = conversations.value.find((item) => item.id === id)?.clubId ?? ''
+    attachedDocument.value = null
     messages.value = []
     messagesError.value = ''
     sendError.value = ''
@@ -114,11 +145,12 @@ export const useAiChatStore = defineStore('aiChat', () => {
     }
   }
 
-  /** 发送输入框中的问题；仅在成功后清空输入框 */
+  /** 发送当前问题及其附件；成功后清空两者 */
   async function send(): Promise<void> {
     const question = draft.value.trim()
     if (!question || question.length > AI_QUESTION_MAX_LENGTH) return
     if (sending.value || messagesLoading.value || messagesError.value) return
+    if (!checkSession()) return
     const current = session
     sending.value = true
     sendError.value = ''
@@ -127,9 +159,14 @@ export const useAiChatStore = defineStore('aiChat', () => {
     const scope = activeId.value
       ? { conversationId: activeId.value }
       : { clubId: selectedClubId.value || undefined }
+    const document = attachedDocument.value
     try {
-      const outcome = await stream.start({ question, ...scope })
-      if (current !== session) return
+      const outcome = await stream.start({
+        question,
+        ...scope,
+        ...(document ? { documentId: document.id } : {})
+      })
+      if (current !== session || !checkSession()) return
       if (outcome.kind === 'stopped') {
         // 半截回答已丢弃，服务端也没有保存；问题保留在输入框
         sendNotice.value = '已停止生成，你的问题仍保留在输入框中。'
@@ -150,9 +187,10 @@ export const useAiChatStore = defineStore('aiChat', () => {
         }
       )
       draft.value = ''
+      attachedDocument.value = null
       void loadConversations()
     } catch (error) {
-      if (current === session) sendError.value = aiApi.chatErrorMessage(error)
+      if (current === session && checkSession()) sendError.value = aiApi.chatErrorMessage(error)
     } finally {
       if (current === session) {
         sending.value = false
@@ -175,7 +213,6 @@ export const useAiChatStore = defineStore('aiChat', () => {
     await loadConversations()
   }
 
-  const userStore = useUserStore()
   // 退出或切换账号后不得残留上一个账号的对话和输入
   watch(() => userStore.token, reset, { flush: 'sync' })
 
@@ -191,6 +228,7 @@ export const useAiChatStore = defineStore('aiChat', () => {
     messagesLoading,
     messagesError,
     draft,
+    attachment,
     pendingQuestion,
     sending,
     sendError,
@@ -200,6 +238,8 @@ export const useAiChatStore = defineStore('aiChat', () => {
     reset,
     startNew,
     setClubId,
+    attachDocument,
+    removeAttachment,
     loadConversations,
     openConversation,
     send,
