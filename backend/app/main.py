@@ -14,7 +14,7 @@ from app.config import Settings
 from app.db import session_factory
 from app.jobs import finish_loop
 from app.llm_client import ChatModel, LLMClient
-from app.routes import activities, admin, ai, auth, clubs, kb, notifications, users, venues
+from app.routes import activities, admin, ai, auth, clubs, kb, notifications, search, users, venues
 from app.upload_limit import UploadSizeLimit
 
 logger = logging.getLogger(__name__)
@@ -107,6 +107,7 @@ def create_app(
         clubs.router,
         activities.router,
         notifications.router,
+        search.router,
         venues.router,
         kb.router,
         ai.router,

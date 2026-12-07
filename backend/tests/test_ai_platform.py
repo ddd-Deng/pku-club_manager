@@ -4,6 +4,7 @@
 """
 
 import inspect
+import json
 import re
 from datetime import date, datetime, timedelta
 
@@ -17,6 +18,7 @@ from app.main import create_app
 from app.models import (
     Activity,
     AiAuditLog,
+    AiDailyUsage,
     AiMessage,
     Club,
     Member,
@@ -253,6 +255,124 @@ def test_club_scope_only_narrows(client, llm, tokens):
     assert TITLES["up3"] in material(llm) and TITLES["up1"] not in material(llm)
     body = ask(client, tokens["student"], "学校有哪些社团", clubId="t-nope").json()
     assert (body["code"], body["message"]) == (1404, "社团不存在")
+
+
+def test_exact_activity_title_cannot_bypass_the_selected_club(world):
+    with world() as db:
+        title = TITLES["up3"]
+        assert {source.id for source in collect(db, title, None, NOW)} >= {"t-up3"}
+        assert not any(source.type == "activity" for source in collect(db, title, "c-1", NOW))
+        scoped = collect(db, f"{title}和近期活动", "c-1", NOW)
+        assert {source.id for source in scoped if source.type == "activity"} == {
+            "t-up1",
+            "t-up2",
+            "t-going",
+        }
+
+
+CHAT_PATHS = ["/api/ai/chat", "/api/ai/chat/stream"]
+
+
+def ask_with_source(client, token, path, *, question="摄影社有哪些近期活动和公告", **extra):
+    return client.post(path, headers=headers(token), json={"question": question, **extra})
+
+
+def source_answer(response):
+    if response.headers["content-type"].startswith("text/event-stream"):
+        done = next(
+            event for event in response.text.split("\n\n") if event.startswith("event: done")
+        )
+        return json.loads(done.split("\ndata: ", 1)[1])
+    return data(response)
+
+
+@pytest.mark.parametrize("path", CHAT_PATHS)
+@pytest.mark.parametrize(
+    ("kind", "source_id", "title"),
+    [("club", "c-2", "街舞社"), ("activity", "t-fin", TITLES["fin"])],
+)
+def test_explicit_source_is_the_only_fresh_material(
+    client, llm, tokens, world, path, kind, source_id, title
+):
+    with world.begin() as db:
+        add_document(db, "other-doc", "摄影社有哪些近期活动和公告的假文档")
+    response = ask_with_source(
+        client, tokens["student"], path, platformSource={"type": kind, "id": source_id}
+    )
+    assert response.headers["content-type"].startswith(
+        "text/event-stream" if path.endswith("/stream") else "application/json"
+    )
+    result = source_answer(response)
+    owner = "c-2" if kind == "club" else "c-1"
+    assert result["references"] == [
+        {"type": kind, "id": source_id, "title": title, "clubId": owner}
+    ]
+    prompt = material(llm)
+    assert re.findall(r"^\[\d+\]", prompt, re.MULTILINE) == ["[1]"] and title in prompt
+    with world() as db:
+        log = db.scalars(select(AiAuditLog)).one()
+        assert log.hit_count == 1 and log.ref_doc_ids == []
+        assert db.scalars(select(AiDailyUsage)).one().used_count == 1
+
+
+@pytest.mark.parametrize("path", CHAT_PATHS)
+def test_explicit_source_rejects_invalid_and_nonpublic_requests_before_model(
+    client, llm, tokens, world, path
+):
+    for extra in (
+        {"platformSource": {"type": "notice", "id": "t-n1"}},
+        {"platformSource": {"type": "club", "id": " "}},
+        {"platformSource": {"type": "activity"}},
+        {"platformSource": None},
+        {"platformSource": {"type": "club", "id": "c-1"}, "documentId": "other-doc"},
+    ):
+        response = ask_with_source(client, tokens["student"], path, **extra)
+        assert response.status_code == 200 and response.json()["code"] == 1003
+
+    for role, kind, source_id, extra in (
+        ("student", "club", "t-nope", {}),
+        ("student", "activity", "t-nope", {}),
+        ("owner", "activity", "t-draft", {}),
+        ("admin", "activity", "t-off", {}),
+        ("admin", "activity", "t-del", {}),
+        ("student", "club", "c-2", {"clubId": "c-1"}),
+        ("student", "activity", "t-up3", {"clubId": "c-1"}),
+    ):
+        response = ask_with_source(
+            client, tokens[role], path, platformSource={"type": kind, "id": source_id}, **extra
+        )
+        assert response.status_code == 200
+        assert response.json() == {"code": 1404, "message": "来源不存在或不可查看", "data": None}
+    assert not llm.calls and not llm.stream_started
+    with world() as db:
+        assert not db.scalars(select(AiDailyUsage)).all()
+        assert not db.scalars(select(AiMessage)).all()
+
+
+@pytest.mark.parametrize("path", CHAT_PATHS)
+def test_explicit_source_inherits_club_scope_and_rechecks_history(client, llm, tokens, world, path):
+    def ask(source_id, **extra):
+        return ask_with_source(
+            client,
+            tokens["student"],
+            path,
+            platformSource={"type": "activity", "id": source_id},
+            **extra,
+        )
+
+    initial = source_answer(ask("t-up1", clubId="c-1"))
+    conversation = initial["conversationId"]
+    assert ask("t-up3", conversationId=conversation).json()["code"] == 1404
+    follow_up = source_answer(ask("t-up1", conversationId=conversation, question="那地点呢"))
+    assert follow_up["conversationId"] == conversation
+    assert [msg["role"] for msg in llm.calls[-1]] == ["system", "user", "assistant", "user"]
+
+    with world.begin() as db:
+        db.get(Activity, "t-up1").status = "unpublished"
+    next_turn = ask("t-up2", conversationId=conversation, question="现在这场呢")
+    assert source_answer(next_turn)["references"][0]["id"] == "t-up2"
+    assert [msg["role"] for msg in llm.calls[-1]] == ["system", "user"]
+    assert TITLES["up1"] not in material(llm)
 
 
 def test_notices_and_recruitments(client, llm, tokens):

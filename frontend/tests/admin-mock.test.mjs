@@ -13,9 +13,8 @@ const compiled = await build({
   stdin: {
     contents: `export { mockDb } from './src/mock/db';
     export { findRoute } from './src/mock/registry';
-    import './src/mock/handlers/auth'; import './src/mock/handlers/user';
-    import './src/mock/handlers/club'; import './src/mock/handlers/admin';
-    import './src/mock/handlers/misc';`,
+    export { dispatchMock } from './src/mock';
+    export { setToken } from './src/utils/storage';`,
     resolveDir: directory,
     loader: 'ts'
   },
@@ -23,18 +22,25 @@ const compiled = await build({
   write: false,
   platform: 'node',
   format: 'cjs',
-  alias: { '@': `${directory}src` }
+  alias: { '@': `${directory}src` },
+  define: { 'import.meta.env.VITE_USE_MOCK': '"true"' }
 })
 
-function setup() {
+function setup(storage = new Map()) {
   const module = { exports: {} }
   vm.runInNewContext(compiled.outputFiles[0].text, {
     module,
     exports: module.exports,
     crypto: webcrypto,
-    localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} }
+    setTimeout,
+    clearTimeout,
+    localStorage: {
+      getItem: (key) => storage.get(key) ?? null,
+      setItem: (key, value) => storage.set(key, value),
+      removeItem: (key) => storage.delete(key)
+    }
   })
-  const { mockDb, findRoute } = module.exports
+  const { mockDb, findRoute, dispatchMock, setToken } = module.exports
   function call(method, url, token = '', data = {}, params = {}) {
     const matched = findRoute(method, url)
     assert.ok(matched, url)
@@ -50,8 +56,107 @@ function setup() {
   function login(account) {
     return call('POST', '/api/auth/login', '', { account, password: '123456' }).token
   }
-  return { mockDb, call, login }
+  return { mockDb, call, login, dispatchMock, setToken }
 }
+
+test('public search filters activities by club category and Beijing dates before paging', () => {
+  const { call, mockDb, login } = setup()
+  const activity = mockDb.activities[0]
+  const club = mockDb.clubs.find((item) => item.id === activity.clubId)
+  club.description = '搜索联调'
+  Object.assign(activity, {
+    title: '搜索联调',
+    status: 'finished',
+    startTime: '2030-01-01T16:30:00Z'
+  })
+  mockDb.activities.push({ ...activity, id: 'hidden-demo', status: 'unpublished' })
+  const result = call(
+    'GET',
+    '/api/search',
+    login('admin'),
+    {},
+    { keyword: '搜索联调', page: 2, pageSize: 1 }
+  )
+  assert.equal(result.total, 2)
+  assert.equal(result.list[0].id, activity.id)
+  const params = {
+    keyword: '搜索联调',
+    type: 'activity',
+    activityType: activity.type,
+    category: club.category
+  }
+  assert.equal(
+    call(
+      'GET',
+      '/api/search',
+      '',
+      {},
+      { ...params, startDate: '2030-01-02', endDate: '2030-01-02' }
+    ).total,
+    1
+  )
+  assert.equal(call('GET', '/api/search', '', {}, { ...params, endDate: '2030-01-01' }).total, 0)
+  assert.throws(() => call('GET', '/api/search', '', {}, { ...params, startDate: '2030-02-30' }), {
+    code: 1003
+  })
+})
+
+test('search history is authenticated and limited to the account that searched', () => {
+  const { call, login } = setup()
+  const student = login('2024001')
+  const admin = login('admin')
+  const search = (token, keyword) => call('GET', '/api/search', token, {}, { keyword })
+  const history = (token) => call('GET', '/api/search/history', token)
+  search('', '游客查询')
+  assert.equal(history(student).length, 0)
+  search(student, '  学生查询  ')
+  const { id } = history(student)[0]
+  search(student, '学生查询')
+  assert.equal(history(student).length, 1)
+  assert.equal(history(student)[0].id, id)
+  assert.equal(history(student)[0].keyword, '学生查询')
+  assert.equal(history(admin).length, 0)
+  assert.throws(() => call('DELETE', `/api/search/history/${id}`, admin), { code: 1404 })
+  search(admin, '管理员查询')
+  call('DELETE', '/api/search/history', admin)
+  assert.equal(history(admin).length, 0)
+  assert.equal(history(student).length, 1)
+  assert.throws(() => history(''), { code: 401 })
+})
+
+test('a search in flight stays associated with the account that submitted it', async () => {
+  const { call, login, dispatchMock, setToken } = setup()
+  const student = login('2024001')
+  const admin = login('admin')
+  setToken(student)
+  const pending = dispatchMock({
+    method: 'GET',
+    url: '/api/search',
+    params: { keyword: '学生查询' }
+  })
+  setToken(admin)
+  assert.equal((await pending).code, 0)
+  assert.equal(call('GET', '/api/search/history', admin).length, 0)
+  assert.equal(call('GET', '/api/search/history', student)[0].keyword, '学生查询')
+})
+
+test('separate tabs read fresh history and can only mutate their own account key', () => {
+  const storage = new Map()
+  const first = setup(storage)
+  const second = setup(storage)
+  const student = first.login('2024001')
+  const admin = second.login('admin')
+  first.call('GET', '/api/search', student, {}, { keyword: '第一账号' })
+  second.call('GET', '/api/search', admin, {}, { keyword: '第二账号' })
+  assert.equal(first.call('GET', '/api/search/history', student)[0].keyword, '第一账号')
+  assert.equal(second.call('GET', '/api/search/history', admin)[0].keyword, '第二账号')
+  const sameStudent = second.login('2024001')
+  second.call('GET', '/api/search', sameStudent, {}, { keyword: '同一账号的新搜索' })
+  assert.equal(first.call('GET', '/api/search/history', student)[0].keyword, '同一账号的新搜索')
+  first.call('DELETE', '/api/search/history', student)
+  assert.equal(second.call('GET', '/api/search/history', sameStudent).length, 0)
+  assert.equal(second.call('GET', '/api/search/history', admin)[0].keyword, '第二账号')
+})
 
 test('admin-only account APIs reject empty tokens and protect administrator accounts', () => {
   const { call, login, mockDb } = setup()

@@ -8,6 +8,7 @@
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, timezone
+from typing import Literal
 
 from sqlalchemy import ColumnElement, and_, select
 from sqlalchemy.orm import Session
@@ -128,9 +129,9 @@ def _activity_phase(item: Activity, now: datetime) -> str:
     return "进行中" if item.start_time <= now else "未开始"
 
 
-def _activity_source(db: Session, item: Activity, names: dict[str, str], now: datetime) -> Source:
+def _activity_source(db: Session, item: Activity, club_name: str, now: datetime) -> Source:
     text = (
-        f"主办社团：{names.get(item.club_id, '')}；类型：{plain_text(item.type)}；"
+        f"主办社团：{club_name}；类型：{plain_text(item.type)}；"
         f"地点：{plain_text(item.location)}；"
         f"时间：{beijing(item.start_time)} 至 {beijing(item.end_time)}（北京时间）；"
         f"状态：{_activity_phase(item, now)}；名额：{item.capacity}，"
@@ -138,6 +139,31 @@ def _activity_source(db: Session, item: Activity, names: dict[str, str], now: da
         f"简介：{clip(plain_text(item.description), ACTIVITY_DESCRIPTION_CHARS)}"
     )
     return Source("activity", item.id, plain_text(item.title), text, item.club_id)
+
+
+def public_source(
+    db: Session,
+    kind: Literal["club", "activity"],
+    source_id: str,
+    club_id: str | None,
+    now: datetime,
+) -> Source | None:
+    """为显式来源取一条匿名可见的记录，按对话的社团范围限制。"""
+    if kind == "club":
+        if club_id and club_id != source_id:
+            return None
+        club = db.get(Club, source_id)
+        return _club_source(db, club) if club else None
+
+    query = (
+        select(Activity, Club.name)
+        .join(Club, Club.id == Activity.club_id)
+        .where(public_activity_filter(), Activity.id == source_id)
+    )
+    if club_id:
+        query = query.where(Activity.club_id == club_id)
+    row = db.execute(query).one_or_none()
+    return _activity_source(db, row[0], row[1], now) if row else None
 
 
 def collect(db: Session, question: str, club_id: str | None, now: datetime) -> list[Source]:
@@ -174,11 +200,14 @@ def collect(db: Session, question: str, club_id: str | None, now: datetime) -> l
         sources.append(_directory_source(club_hits))
     sources += [_club_source(db, club) for club in club_hits[:CLUB_LIMIT]]
 
-    titles = db.execute(select(Activity.id, Activity.title).where(public_activity_filter())).all()
+    public_activities = select(Activity).where(public_activity_filter())
+    if club_id:
+        public_activities = public_activities.where(Activity.club_id == club_id)
+    titles = db.execute(public_activities.with_only_columns(Activity.id, Activity.title)).all()
     by_title = [row.id for row in titles if row.title and row.title in question]
     if by_title or _contains(question, ACTIVITY_WORDS):
-        query = select(Activity).where(public_activity_filter())
-        if focus:
+        query = public_activities
+        if focus and not club_id:
             query = query.where(Activity.club_id.in_(focus))
         if _contains(question, PAST_WORDS):
             query = query.where(Activity.end_time <= now).order_by(
@@ -188,18 +217,15 @@ def collect(db: Session, question: str, club_id: str | None, now: datetime) -> l
             query = query.where(Activity.end_time > now).order_by(Activity.start_time, Activity.id)
         titled = []
         if by_title:
-            titled = list(
-                db.scalars(
-                    select(Activity).where(public_activity_filter(), Activity.id.in_(by_title))
-                )
-            )
+            titled = list(db.scalars(public_activities.where(Activity.id.in_(by_title))))
         found = {item.id: item for item in titled}
         # 只因标题命中而触发时，只带这几个活动，不再附带其他近期活动
         if _contains(question, ACTIVITY_WORDS):
             for item in db.scalars(query.limit(ACTIVITY_LIMIT)):
                 found.setdefault(item.id, item)
         sources += [
-            _activity_source(db, item, names, now) for item in list(found.values())[:ACTIVITY_LIMIT]
+            _activity_source(db, item, names.get(item.club_id, ""), now)
+            for item in list(found.values())[:ACTIVITY_LIMIT]
         ]
 
     if _contains(question, NOTICE_WORDS):

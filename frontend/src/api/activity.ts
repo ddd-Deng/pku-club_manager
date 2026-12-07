@@ -23,8 +23,12 @@ export function getUpcomingActivities(): Promise<Activity[]> {
 }
 
 /** 活动详情 */
-export function getActivityDetail(id: string): Promise<Activity> {
-  return request<Activity>({ method: 'GET', url: `/api/activities/${id}` })
+export function getActivityDetail(id: string, silent = false): Promise<Activity> {
+  return request<Activity>({
+    method: 'GET',
+    url: `/api/activities/${encodeURIComponent(id)}`,
+    silent
+  })
 }
 
 /** 新建活动（默认存草稿，社长 / 管理员） */

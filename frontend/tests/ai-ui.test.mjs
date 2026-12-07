@@ -146,7 +146,11 @@ test('attaching replaces the draft document and sends it for only one question',
 
   assert.equal(chat.attachDocument(first), true)
   assert.equal(chat.attachDocument(selected), true)
-  assert.deepEqual(chat.attachment, { id: selected.id, clubId: selected.clubId, title: selected.title })
+  assert.deepEqual(chat.attachment, {
+    id: selected.id,
+    clubId: selected.clubId,
+    title: selected.title
+  })
   chat.removeAttachment()
   assert.equal(chat.attachment, null)
   assert.equal(chat.attachDocument(selected), true)
@@ -180,6 +184,64 @@ test('stopping the first scoped question keeps its scope, attachment and draft',
   assert.equal(mockDb.aiConversations.length, 0)
   chat.setClubId('c-2')
   assert.equal(chat.clubId, 'c-2')
+  assert.equal(chat.attachment, null)
+})
+
+test('a search result opens an unsent new draft and replaces any previous attachment', async () => {
+  const { chat, mockDb } = await setup()
+  chat.draft = '例会在哪里举行'
+  await chat.send()
+  const previousId = chat.activeId
+  assert.equal(chat.attachDocument(mockDb.kbDocuments[0]), true)
+
+  const club = mockDb.clubs[0]
+  const source = { type: 'club', id: club.id, title: club.name, clubId: club.id }
+  chat.draft = '请概括活动信息'
+  assert.equal(chat.startWithPlatformSource(source), true)
+  assert.equal(chat.activeId, '')
+  assert.equal(chat.clubId, club.id)
+  assert.equal(chat.draft, '请概括活动信息')
+  assert.deepEqual(chat.attachment, source)
+  assert.equal(mockDb.aiConversations.length, 1)
+  assert.equal(chat.attachDocument(mockDb.kbDocuments[0]), true)
+  assert.equal(chat.attachment.id, mockDb.kbDocuments[0].id)
+  assert.equal(chat.startWithPlatformSource(source), true)
+  await chat.send()
+  assert.deepEqual(chat.messages.at(-1).references, [source])
+  assert.deepEqual(chat.attachment, source)
+  assert.notEqual(chat.activeId, previousId)
+  assert.equal(mockDb.aiConversations.find((item) => item.id === previousId).messages.length, 2)
+  assert.equal(mockDb.aiConversations.find((item) => item.id === chat.activeId).clubId, club.id)
+
+  chat.draft = '地点呢'
+  await chat.send()
+  assert.deepEqual(chat.messages.at(-1).references, [source])
+  assert.deepEqual(chat.attachment, source)
+  await chat.openConversation(previousId)
+  assert.equal(chat.attachment, null)
+})
+
+test('a platform source remains after stop or failure and clears on session change', async () => {
+  const { chat, mockDb, user } = await setup()
+  const activity = mockDb.activities[0]
+  activity.status = 'finished'
+  const source = {
+    type: 'activity',
+    id: activity.id,
+    title: activity.title,
+    clubId: activity.clubId
+  }
+  assert.equal(chat.startWithPlatformSource(source), true)
+  chat.draft = '请模拟故障'
+  const pending = chat.send()
+  assert.equal(chat.startWithPlatformSource(source), false)
+  chat.stop()
+  await pending
+  assert.deepEqual(chat.attachment, source)
+  await chat.send()
+  assert.deepEqual(chat.attachment, source)
+  assert.equal(chat.draft, '请模拟故障')
+  await user.logout()
   assert.equal(chat.attachment, null)
 })
 

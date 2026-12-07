@@ -190,8 +190,20 @@ class ReservationReviewPayload(Payload):
     comment: Annotated[str, Field(max_length=500)] | None = None
 
 
+class AiPlatformSource(Payload):
+    type: Literal["club", "activity"]
+    id: Annotated[str, Field(min_length=1, max_length=36)]
+
+
 class AiChatPayload(Payload):
     question: Annotated[str, Field(min_length=1, max_length=500)]
     club_id: Annotated[str, Field(min_length=1, max_length=36)] | None = None
     conversation_id: Annotated[str, Field(min_length=1, max_length=36)] | None = None
     document_id: Annotated[str, Field(min_length=1, max_length=36)] | None = None
+    platform_source: AiPlatformSource | None = None
+
+    @model_validator(mode="after")
+    def exclusive_source(self):
+        if self.document_id and self.platform_source:
+            raise ValueError("documentId 与 platformSource 只能提供一个")
+        return self

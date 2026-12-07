@@ -28,7 +28,7 @@ export const AI_REFERENCE_TAG_TYPES: Record<
 }
 
 /** 标签文字，形如“活动｜秋日校园摄影大赛” */
-export function referenceText(reference: AiReference): string {
+export function referenceText(reference: Pick<AiReference, 'type' | 'title'>): string {
   return `${AI_REFERENCE_LABELS[reference.type]}｜${reference.title}`
 }
 

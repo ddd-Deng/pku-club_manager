@@ -6,7 +6,7 @@
 ## 0. 硬约束
 
 1. 技术栈固定：Vue 3 `<script setup>` + Vite + TypeScript + Vue Router + Pinia + Element Plus + Axios + ESLint + Prettier。不得擅自更换、不得引入 UI 框架替代品或状态管理替代品。
-2. 用户已授权在 `backend/` 使用 Python + FastAPI + MySQL 实现核心后端、数据库迁移与测试；本阶段包括管理员学生账号管理、社长任命／更换及本人改密页面。AI 知识库与 RAG 问答（第一版关键词检索）也已授权实现，规则见下文；向量检索、学生画像、社团推荐、AiWork agent 接入不在范围。前端继续遵守现有技术栈。场地预约、搜索后端、邮件找回、管理员重置密码、账号创建删除及学籍白名单维护不在本阶段范围。接口变更同步 `docs/api.md`、类型和 mock。
+2. 用户已授权在 `backend/` 使用 Python + FastAPI + MySQL 实现核心后端、数据库迁移与测试；本阶段包括管理员学生账号管理、社长任命／更换、本人改密和真实站内综合搜索。AI 知识库与 RAG 问答（第一版关键词检索）也已授权实现，规则见下文；向量检索、学生画像、社团推荐、AiWork agent 接入不在范围。前端继续遵守现有技术栈。场地预约、邮件找回、管理员重置密码、账号创建删除及学籍白名单维护不在本阶段范围。接口变更同步 `docs/api.md`、类型和 mock。
 3. 页面结构、页面名称、组件划分、跳转关系以 `docs/ui/xmind-structure.jpeg` 为准；UI 稿文字存在乱码，只参考布局 / 配色 / 风格（蓝白、卡片、圆角）。
 4. 新增依赖前必须说明理由并征得确认，优先使用已有依赖。
 5. 交付前必须通过：`npm run lint`（零报错）、`npm run type-check`（零报错）、`npm run dev` 可启动、涉及页面手工点检。
@@ -24,6 +24,7 @@ AI 知识库与问答（`docs/api.md` 第 7 章）：
 - 正文查看按 `docs/api.md` 7.5.1 使用 `document_filter`、`chunk_filter` 读取有权查看的提取文本。系统管理员遵循相同的正文权限，前端按纯文本渲染并在关闭或切换账号时清理展示状态。
 - 可读文档浏览按 `docs/api.md` 7.5.2 使用 `document_filter` 在分页前过滤文档，权限与检索一致。点击文档时经 7.5.1 重新校验权限并读取正文。
 - 文档加入问答时只传 `documentId`，普通和流式问答在 `prepare_chat` 复用同一权限校验。当前轮的片段取自所选文档并计入 `KB_TOP_K`，随后按既有引用及历史失效规则处理。
+- 综合搜索的「问 AI」打开新对话，用户主动发送时只传 `platformSource` 的类型和 ID。`prepare_chat` 按公开可见性和对话社团范围重新取数，本轮检索只使用选中的社团或活动。
 - 标题检索（`backend/app/retrieval.py` 的 `title_chunks`）必须先经 `document_filter` 取可访问文档，再在其标题里匹配；追问拼接只用服务端校验过的可用历史，不得读取客户端传来的历史。
 - 模型调用只经 `backend/app/llm_client.py`；平台地址、模型名、密钥只来自配置。不得读取或记录 `reasoning_content`；审计与日志只记 id、数字、枚举。
 - 不读取、打印或提交任何 `.env` 文件内容；配置项只写进 `backend/.env.example`。测试用假模型和假数据，pytest 禁止联网。

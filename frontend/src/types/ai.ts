@@ -33,6 +33,12 @@ export interface KbUploadPayload {
   clubId?: string
 }
 
+/** 本轮问答指定的站内公开资料 */
+export interface AiPlatformSource {
+  type: 'club' | 'activity'
+  id: string
+}
+
 /** RAG 问答请求 */
 export interface AiChatPayload {
   question: string
@@ -40,6 +46,8 @@ export interface AiChatPayload {
   conversationId?: string
   /** 本轮问答指定的知识库文档 */
   documentId?: string
+  /** 与 documentId 互斥 */
+  platformSource?: AiPlatformSource
 }
 
 /** 答案引用的来源类型：知识库文档，或网站公开的平台数据 */

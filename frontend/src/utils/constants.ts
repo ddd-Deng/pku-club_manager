@@ -22,6 +22,9 @@ export const CLUB_CATEGORIES = ['学术科技', '文化艺术', '体育竞技', 
 /** 社团分类联合类型 */
 export type ClubCategory = (typeof CLUB_CATEGORIES)[number]
 
+export const ACTIVITY_TYPES = ['讲座', '比赛', '演出', '实践', '志愿活动'] as const
+export const PUBLIC_ACTIVITY_STATUSES: readonly ActivityStatus[] = ['published', 'finished']
+
 /** 分页默认值 */
 export const DEFAULT_PAGE_SIZE = 8
 

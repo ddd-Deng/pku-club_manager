@@ -4,13 +4,14 @@ import { computed, ref, watch } from 'vue'
 import * as aiApi from '@/api/ai'
 import { useAiStream } from '@/composables/useAiStream'
 import { useUserStore } from '@/stores/user'
-import type { AiConversation, AiMessage, KbDocument } from '@/types/ai'
+import type { AiConversation, AiMessage, AiPlatformSource, KbDocument } from '@/types/ai'
 import { AI_QUESTION_MAX_LENGTH } from '@/utils/constants'
 import { getToken } from '@/utils/storage'
 
 const PAGE_SIZE = 20
 
 type ChatAttachment = Readonly<Pick<KbDocument, 'id' | 'clubId' | 'title'>>
+type PlatformAttachment = Readonly<AiPlatformSource & Pick<ChatAttachment, 'clubId' | 'title'>>
 
 /** 问答面板状态：浮窗与 /ai 页面共用 */
 export const useAiChatStore = defineStore('aiChat', () => {
@@ -32,8 +33,8 @@ export const useAiChatStore = defineStore('aiChat', () => {
   let detailRequest = 0
 
   const draft = ref('')
-  const attachedDocument = ref<ChatAttachment | null>(null)
-  const attachment = computed(() => attachedDocument.value)
+  const attachedSource = ref<ChatAttachment | PlatformAttachment | null>(null)
+  const attachment = computed(() => attachedSource.value)
   const pendingQuestion = ref('')
   const sending = ref(false)
   const sendError = ref('')
@@ -49,7 +50,7 @@ export const useAiChatStore = defineStore('aiChat', () => {
     detailRequest += 1
     activeId.value = ''
     selectedClubId.value = ''
-    attachedDocument.value = null
+    attachedSource.value = null
     messages.value = []
     messagesLoading.value = false
     messagesError.value = ''
@@ -60,8 +61,8 @@ export const useAiChatStore = defineStore('aiChat', () => {
   function setClubId(id: string): void {
     if (activeId.value || sending.value) return
     selectedClubId.value = id
-    if (id && attachedDocument.value && attachedDocument.value.clubId !== id) {
-      attachedDocument.value = null
+    if (id && attachedSource.value && attachedSource.value.clubId !== id) {
+      attachedSource.value = null
     }
   }
 
@@ -76,12 +77,21 @@ export const useAiChatStore = defineStore('aiChat', () => {
     if (!checkSession() || sending.value || messagesLoading.value) return false
     if (selectedClubId.value && document.clubId !== selectedClubId.value) return false
     const { id, clubId, title } = document
-    attachedDocument.value = Object.freeze({ id, clubId, title })
+    attachedSource.value = Object.freeze({ id, clubId, title })
+    return true
+  }
+
+  function startWithPlatformSource(source: PlatformAttachment): boolean {
+    if (!checkSession() || sending.value) return false
+    startNew()
+    const { type, id, clubId, title } = source
+    selectedClubId.value = clubId
+    attachedSource.value = Object.freeze({ type, id, clubId, title })
     return true
   }
 
   function removeAttachment(): void {
-    if (!sending.value) attachedDocument.value = null
+    if (!sending.value) attachedSource.value = null
   }
 
   function reset(): void {
@@ -125,7 +135,7 @@ export const useAiChatStore = defineStore('aiChat', () => {
     const request = ++detailRequest
     activeId.value = id
     selectedClubId.value = conversations.value.find((item) => item.id === id)?.clubId ?? ''
-    attachedDocument.value = null
+    attachedSource.value = null
     messages.value = []
     messagesError.value = ''
     sendError.value = ''
@@ -145,7 +155,7 @@ export const useAiChatStore = defineStore('aiChat', () => {
     }
   }
 
-  /** 发送当前问题及其附件；成功后清空两者 */
+  /** 发送当前问题；成功后只清空输入及单轮文档 */
   async function send(): Promise<void> {
     const question = draft.value.trim()
     if (!question || question.length > AI_QUESTION_MAX_LENGTH) return
@@ -159,12 +169,16 @@ export const useAiChatStore = defineStore('aiChat', () => {
     const scope = activeId.value
       ? { conversationId: activeId.value }
       : { clubId: selectedClubId.value || undefined }
-    const document = attachedDocument.value
+    const source = attachedSource.value
+    const sourcePayload =
+      source && 'type' in source
+        ? { platformSource: { type: source.type, id: source.id } }
+        : { documentId: source?.id }
     try {
       const outcome = await stream.start({
         question,
         ...scope,
-        ...(document ? { documentId: document.id } : {})
+        ...sourcePayload
       })
       if (current !== session || !checkSession()) return
       if (outcome.kind === 'stopped') {
@@ -187,7 +201,7 @@ export const useAiChatStore = defineStore('aiChat', () => {
         }
       )
       draft.value = ''
-      attachedDocument.value = null
+      if (source && !('type' in source)) attachedSource.value = null
       void loadConversations()
     } catch (error) {
       if (current === session && checkSession()) sendError.value = aiApi.chatErrorMessage(error)
@@ -239,6 +253,7 @@ export const useAiChatStore = defineStore('aiChat', () => {
     startNew,
     setClubId,
     attachDocument,
+    startWithPlatformSource,
     removeAttachment,
     loadConversations,
     openConversation,

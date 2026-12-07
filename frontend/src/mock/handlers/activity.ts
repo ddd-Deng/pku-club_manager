@@ -1,4 +1,5 @@
 import type { Activity, ActivityRegistration } from '@/types/activity'
+import { PUBLIC_ACTIVITY_STATUSES } from '@/utils/constants'
 
 import { mockDb } from '../db'
 import {
@@ -31,7 +32,7 @@ mockRoute('GET', '/api/activities', (ctx) => {
     .filter((item) => {
       if (status) {
         if (item.status !== status) return false
-      } else if (item.status !== 'published' && item.status !== 'finished') {
+      } else if (!PUBLIC_ACTIVITY_STATUSES.includes(item.status)) {
         return false
       }
       if (clubId && item.clubId !== clubId) return false

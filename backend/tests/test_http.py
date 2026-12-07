@@ -26,13 +26,13 @@ class NoDatabaseSessions:
         yield Session()
 
 
-def test_openapi_has_exactly_58_operations():
+def test_openapi_has_exactly_62_operations():
     schema = create_app().openapi()
     assert (
         sum(
             len(set(value) & {"get", "post", "put", "delete"}) for value in schema["paths"].values()
         )
-        == 58
+        == 62
     )
     assert "/api/clubs/{club_id}/recruitments" in schema["paths"]
     assert "/api/admin/clubs/{club_id}/president" in schema["paths"]
@@ -43,6 +43,9 @@ def test_openapi_has_exactly_58_operations():
     assert set(schema["paths"]["/api/ai/documents/{document_id}/content"]) == {"get"}
     assert set(schema["paths"]["/api/admin/ai/audit-logs"]) == {"get"}
     assert "/api/kb/documents/{document_id}" in schema["paths"]
+    assert set(schema["paths"]["/api/search"]) == {"get"}
+    assert set(schema["paths"]["/api/search/history"]) == {"get", "delete"}
+    assert set(schema["paths"]["/api/search/history/{history_id}"]) == {"delete"}
     assert "/api/auth/password/forgot" not in schema["paths"]
     body = schema["components"]["schemas"]["ActivityPayload"]
     assert "startTime" in body["properties"]
@@ -65,7 +68,9 @@ def test_http_envelopes_validation_and_cors_without_database():
                 assert response.status_code == 200 and response.json()["code"] == 1003
         invalid = client.post("/api/auth/login", json={"account": "", "password": "SECRET"})
         assert invalid.json()["code"] == 1003 and "SECRET" not in invalid.text
-        missing = client.get("/api/search").json()
+        assert client.get("/api/search").json()["code"] == 1003
+        assert client.get("/api/search/history").status_code == 401
+        missing = client.get("/api/not-implemented").json()
         assert missing == {"code": 1404, "message": "接口不存在或尚未实现", "data": None}
         assert client.delete("/api/test/hello").status_code == 405
         cors = client.options(

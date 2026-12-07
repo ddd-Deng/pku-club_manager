@@ -38,6 +38,7 @@ function delay(signal?: AbortSignal): Promise<void> {
  * { code, message, data } 信封返回。
  */
 export async function dispatchMock<T>(options: MockRequest): Promise<ApiResponse<T>> {
+  const token = getToken()
   await delay()
   const matched = findRoute(options.method, options.url)
   if (!matched) {
@@ -47,7 +48,7 @@ export async function dispatchMock<T>(options: MockRequest): Promise<ApiResponse
       data: null as T
     }
   }
-  const ctx = buildContext(options, matched.pathParams)
+  const ctx = buildContext(options, matched.pathParams, token)
   try {
     const data = await matched.handler(ctx)
     return ok(data as T)
@@ -59,8 +60,11 @@ export async function dispatchMock<T>(options: MockRequest): Promise<ApiResponse
   }
 }
 
-function buildContext(options: MockRequest, pathParams: Record<string, string>): MockContext {
-  const token = getToken()
+function buildContext(
+  options: MockRequest,
+  pathParams: Record<string, string>,
+  token: string
+): MockContext {
   return {
     method: options.method.toUpperCase(),
     url: options.url,
@@ -105,7 +109,7 @@ export async function dispatchMockStream(
   signal?: AbortSignal
 ): Promise<ApiResponse<unknown> | null> {
   const matched = findRoute(options.method, options.url)
-  const ctx = buildContext(options, matched?.pathParams ?? {})
+  const ctx = buildContext(options, matched?.pathParams ?? {}, getToken())
   await delay(signal)
   if (!matched) {
     return {

@@ -2,11 +2,8 @@ import type { Activity, ActivityRegistration } from '@/types/activity'
 import type { AiAuditLog, AiConversation, AiMessage, KbDocument } from '@/types/ai'
 import type { Club, ClubApplication, ClubMember, ClubNotice, RecruitmentPost } from '@/types/club'
 import type { NotificationItem } from '@/types/notification'
-import type { SearchHistoryItem } from '@/types/search'
 import type { UserInfo } from '@/types/user'
 import type { Venue, VenueReservation } from '@/types/venue'
-
-import { SEARCH_HISTORY_STORAGE_KEY } from '@/utils/constants'
 
 /** mock 用户 = 登录用户 + 凭据 */
 export interface MockUser extends UserInfo {
@@ -520,26 +517,5 @@ export const mockDb = {
       deadline: iso(14).slice(0, 10),
       createdAt: iso(-5)
     }
-  ] as RecruitmentPost[],
-
-  searchHistory: loadSearchHistory()
-}
-
-/** 从 localStorage 加载搜索历史，没有则使用默认值 */
-function loadSearchHistory(): SearchHistoryItem[] {
-  const stored = localStorage.getItem(SEARCH_HISTORY_STORAGE_KEY)
-  if (stored) {
-    try {
-      const parsed = JSON.parse(stored) as SearchHistoryItem[]
-      if (Array.isArray(parsed)) {
-        return parsed
-      }
-    } catch {
-      // JSON 解析失败，回退到默认值
-    }
-  }
-  return [
-    { id: 'sh-1', keyword: '摄影', searchedAt: iso(-1) },
-    { id: 'sh-2', keyword: '辩论赛', searchedAt: iso(-3) }
-  ]
+  ] as RecruitmentPost[]
 }
