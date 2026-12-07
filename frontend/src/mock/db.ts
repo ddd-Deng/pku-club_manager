@@ -498,6 +498,14 @@ export const mockDb = {
     }
   ] as KbDocument[],
 
+  // Mock 正文用于检索和预览，和文档元数据分开保存。
+  kbDocumentText: new Map([
+    ['kb-1', '周五例会在学生活动室举行。新成员可在例会上介绍自己的作品。'],
+    ['kb-2', '借用相机须提前一天登记，归还时确认电池和存储卡齐全。'],
+    ['kb-3', '本周活动由值班骨干负责现场签到并整理活动照片。'],
+    ['kb-4', '公章收在会议室资料柜，交接时确认钥匙已经移交。']
+  ]),
+
   aiConversations: [] as MockConversation[],
 
   aiAuditLogs: [] as AiAuditLog[],

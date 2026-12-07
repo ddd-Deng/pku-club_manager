@@ -96,8 +96,50 @@ test('a successful question clears the input and can be continued, switched and 
   assert.deepEqual([chat.activeId, chat.total, chat.messages.length], ['', 0, 0])
 })
 
+test('a first question fixes the club scope and reopening restores it for follow-ups', async () => {
+  const { chat, mockDb } = await setup()
+  chat.setClubId('c-1')
+  chat.draft = '例会什么时候举行'
+  await chat.send()
+  const id = chat.activeId
+  assert.equal(mockDb.aiConversations.find((item) => item.id === id)?.clubId, 'c-1')
+  chat.setClubId('c-2')
+  assert.equal(chat.clubId, 'c-1')
+
+  chat.startNew()
+  assert.equal(chat.clubId, '')
+  chat.setClubId('c-2')
+  await chat.openConversation(id)
+  assert.equal(chat.clubId, 'c-1')
+  chat.draft = '地点呢'
+  await chat.send()
+  assert.equal(chat.activeId, id)
+  assert.equal(chat.messages.length, 4)
+  assert.equal(mockDb.aiConversations.find((item) => item.id === id)?.messages.length, 4)
+
+  await chat.removeConversation(id)
+  assert.equal(chat.clubId, '')
+})
+
+test('stopping the first scoped question leaves the scope and question available to retry', async () => {
+  const { chat, mockDb } = await setup()
+  chat.setClubId('c-1')
+  chat.draft = '例会什么时候举行'
+  const pending = chat.send()
+  chat.setClubId('c-2')
+  chat.stop()
+  await pending
+  assert.equal(chat.activeId, '')
+  assert.equal(chat.clubId, 'c-1')
+  assert.equal(chat.draft, '例会什么时候举行')
+  assert.equal(mockDb.aiConversations.length, 0)
+  chat.setClubId('c-2')
+  assert.equal(chat.clubId, 'c-2')
+})
+
 test('switching accounts clears chat state and drops responses still in flight', async () => {
   const { chat, user } = await setup()
+  chat.setClubId('c-1')
   chat.draft = '例会什么时候举行'
   await chat.send()
   chat.widgetOpen = true
@@ -106,8 +148,8 @@ test('switching accounts clears chat state and drops responses still in flight',
   await user.logout()
   await pending
   assert.deepEqual(
-    [chat.activeId, chat.messages.length, chat.conversations.length, chat.draft],
-    ['', 0, 0, '']
+    [chat.activeId, chat.messages.length, chat.conversations.length, chat.draft, chat.clubId],
+    ['', 0, 0, '', '']
   )
   assert.deepEqual([chat.sending, chat.widgetOpen, chat.pendingQuestion], [false, false, ''])
 })

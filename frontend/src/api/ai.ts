@@ -7,7 +7,9 @@ import type {
   AiStreamDone,
   AiStreamHandlers,
   AiStreamStatus,
-  KbDocument
+  KbDocument,
+  KbDocumentContent,
+  KbDocumentQuery
 } from '@/types/ai'
 import type { PageQuery, PageResult } from '@/types/common'
 
@@ -85,12 +87,32 @@ export async function chatStream(
   return outcome.done
 }
 
+/** 浏览当前账号有权阅读的知识库文档 */
+export function getReadableDocuments(query: KbDocumentQuery = {}): Promise<PageResult<KbDocument>> {
+  return request<PageResult<KbDocument>>({
+    method: 'GET',
+    url: '/api/ai/documents',
+    params: { ...query },
+    silent: true
+  })
+}
+
 /** 社团文档检索 */
 export function searchDocuments(query: AiSearchQuery): Promise<KbDocument[]> {
   return request<KbDocument[]>({
     method: 'GET',
     url: '/api/ai/documents/search',
-    params: { ...query }
+    params: { ...query },
+    silent: true
+  })
+}
+
+/** 查看已提取的知识库正文，由预览弹窗显示错误 */
+export function getDocumentContent(id: string): Promise<KbDocumentContent> {
+  return request<KbDocumentContent>({
+    method: 'GET',
+    url: `/api/ai/documents/${id}/content`,
+    silent: true
   })
 }
 

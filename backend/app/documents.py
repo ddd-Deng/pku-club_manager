@@ -9,6 +9,8 @@ import sys
 import threading
 import unicodedata
 import zipfile
+from collections.abc import Sequence
+from itertools import pairwise
 from pathlib import Path, PurePosixPath
 
 from docx import Document
@@ -191,3 +193,15 @@ def split_text(text: str, size: int = CHUNK_SIZE, overlap: int = CHUNK_OVERLAP) 
         if start + size >= len(text):
             break
     return chunks
+
+
+def join_text_chunks(chunks: Sequence[str]) -> str:
+    """按顺序拼接切片，只去掉与上一片结尾一致的固定重叠。"""
+    parts = list(chunks[:1])
+    for previous, current in pairwise(chunks):
+        if len(previous) == CHUNK_SIZE and previous[-CHUNK_OVERLAP:] == current[:CHUNK_OVERLAP]:
+            parts.append(current[CHUNK_OVERLAP:])
+        else:
+            # 入库时跳过了空白切片，缺失的空白用段落间隔表示。
+            parts.extend(("\n\n", current))
+    return "".join(parts)

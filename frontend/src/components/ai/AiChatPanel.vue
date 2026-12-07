@@ -8,6 +8,7 @@ import type { AiReference } from '@/types/ai'
 import { AI_REFERENCE_TAG_TYPES, referenceRoute, referenceText } from '@/utils/aiReference'
 import { AI_QUESTION_MAX_LENGTH } from '@/utils/constants'
 
+import AiClubSelect from './AiClubSelect.vue'
 import AiConversationList from './AiConversationList.vue'
 
 /** 问答面板：/ai 页面与全局浮窗共用，状态在 aiChat store 中 */
@@ -139,6 +140,18 @@ onMounted(() => {
         :title="chat.sendNotice"
       />
 
+      <div class="ai-panel__scope">
+        <span>问答范围</span>
+        <AiClubSelect
+          class="ai-panel__scope-select"
+          label="问答检索社团"
+          :model-value="chat.clubId"
+          :disabled="chat.sending || Boolean(chat.activeId)"
+          @update:model-value="chat.setClubId"
+        />
+        <span v-if="chat.activeId">新建对话可切换范围</span>
+      </div>
+
       <div class="ai-panel__composer">
         <el-input
           v-model="chat.draft"
@@ -258,6 +271,21 @@ onMounted(() => {
 
 .ai-panel__error {
   flex: none;
+}
+
+.ai-panel__scope {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: center;
+  font-size: 12px;
+  color: var(--app-color-text-secondary);
+}
+
+.ai-panel__scope-select {
+  flex: 1 1 120px;
+  max-width: 220px;
 }
 
 .ai-panel__composer {

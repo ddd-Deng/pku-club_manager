@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 import * as aiApi from '@/api/ai'
 import { useAiStream } from '@/composables/useAiStream'
@@ -20,9 +20,12 @@ export const useAiChatStore = defineStore('aiChat', () => {
   let listPage = 0
 
   const activeId = ref('')
+  const selectedClubId = ref('')
+  const clubId = computed(() => selectedClubId.value)
   const messages = ref<AiMessage[]>([])
   const messagesLoading = ref(false)
   const messagesError = ref('')
+  let detailRequest = 0
 
   const draft = ref('')
   const pendingQuestion = ref('')
@@ -37,12 +40,18 @@ export const useAiChatStore = defineStore('aiChat', () => {
 
   function startNew(): void {
     if (sending.value) return
+    detailRequest += 1
     activeId.value = ''
+    selectedClubId.value = ''
     messages.value = []
     messagesLoading.value = false
     messagesError.value = ''
     sendError.value = ''
     sendNotice.value = ''
+  }
+
+  function setClubId(id: string): void {
+    if (!activeId.value && !sending.value) selectedClubId.value = id
   }
 
   function reset(): void {
@@ -83,17 +92,21 @@ export const useAiChatStore = defineStore('aiChat', () => {
 
   async function openConversation(id: string): Promise<void> {
     if (sending.value) return
-    const current = session
+    const request = ++detailRequest
     activeId.value = id
+    selectedClubId.value = conversations.value.find((item) => item.id === id)?.clubId ?? ''
     messages.value = []
     messagesError.value = ''
     sendError.value = ''
     messagesLoading.value = true
     // 快速切换时只采用当前所选对话的响应
-    const stale = (): boolean => current !== session || activeId.value !== id
+    const stale = (): boolean => request !== detailRequest
     try {
       const detail = await aiApi.getConversation(id)
-      if (!stale()) messages.value = detail.messages
+      if (!stale()) {
+        selectedClubId.value = detail.clubId ?? ''
+        messages.value = [...detail.messages]
+      }
     } catch (error) {
       if (!stale()) messagesError.value = error instanceof Error ? error.message : '加载失败'
     } finally {
@@ -111,11 +124,11 @@ export const useAiChatStore = defineStore('aiChat', () => {
     sendError.value = ''
     sendNotice.value = ''
     pendingQuestion.value = question
+    const scope = activeId.value
+      ? { conversationId: activeId.value }
+      : { clubId: selectedClubId.value || undefined }
     try {
-      const outcome = await stream.start({
-        question,
-        conversationId: activeId.value || undefined
-      })
+      const outcome = await stream.start({ question, ...scope })
       if (current !== session) return
       if (outcome.kind === 'stopped') {
         // 半截回答已丢弃，服务端也没有保存；问题保留在输入框
@@ -173,6 +186,7 @@ export const useAiChatStore = defineStore('aiChat', () => {
     listLoading,
     listError,
     activeId,
+    clubId,
     messages,
     messagesLoading,
     messagesError,
@@ -185,6 +199,7 @@ export const useAiChatStore = defineStore('aiChat', () => {
     streamStatus: stream.status,
     reset,
     startNew,
+    setClubId,
     loadConversations,
     openConversation,
     send,

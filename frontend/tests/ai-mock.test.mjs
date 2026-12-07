@@ -69,7 +69,76 @@ test('retrieval follows the four visibility levels and gives admin no extra acce
   assert.deepEqual(visibleLevels(login('2024001')), ['member', 'public'])
 })
 
-test('admin lists all metadata and may upload; students may not', () => {
+test('document browsing requires login and lists only current readable metadata', () => {
+  const { call, login, mockDb } = setup()
+  const student = login('2024001')
+  const owner = login('2021002')
+  const admin = login('admin')
+  const browse = (token, params = {}) => call('GET', '/api/ai/documents', token, {}, params)
+  const ids = ({ list }) => Array.from(list, (item) => item.id)
+
+  assert.throws(() => browse(), { code: 401 })
+  assert.deepEqual(ids(browse(student)), ['kb-1'])
+  assert.deepEqual(ids(browse(admin)), ['kb-1'])
+  assert.deepEqual(ids(browse(owner)), ['kb-4', 'kb-3', 'kb-2', 'kb-1'])
+  assert.deepEqual(ids(browse(student, { clubId: 'c-1' })), ['kb-1'])
+  assert.deepEqual(ids(browse(student, { clubId: 'c-2' })), [])
+  assert.throws(() => browse(student, { clubId: 'no-such-club' }), { code: 1404 })
+  assert.equal(Object.hasOwn(browse(student).list[0], 'content'), false)
+
+  mockDb.members.push({ clubId: 'c-1', userId: 'u-student', role: 'member' })
+  assert.deepEqual(ids(browse(student)), ['kb-2', 'kb-1'])
+  mockDb.members.pop()
+  assert.deepEqual(ids(browse(student)), ['kb-1'])
+  assert.equal(mockDb.aiAuditLogs.length, 0)
+})
+
+test('document browsing orders by upload time and id, and paginates the complete match set', () => {
+  const { call, login, mockDb } = setup()
+  const token = login('2024001')
+  const initial = mockDb.kbDocuments[0]
+  const recent = '2026-01-02T00:00:00.000Z'
+  initial.uploadedAt = '2026-01-01T00:00:00.000Z'
+  mockDb.kbDocuments.push(
+    { ...initial, id: 'kb-new-b', uploadedAt: recent },
+    { ...initial, id: 'kb-new-a', uploadedAt: recent }
+  )
+  const browse = (params) => call('GET', '/api/ai/documents', token, {}, params)
+  const initialPage = browse({})
+  assert.deepEqual(Array.from(initialPage.list, (item) => item.id), ['kb-new-a', 'kb-new-b', 'kb-1'])
+  assert.deepEqual([initialPage.page, initialPage.pageSize, initialPage.total], [1, 10, 3])
+  const secondPage = browse({ page: '2', pageSize: '2' })
+  assert.deepEqual(Array.from(secondPage.list, (item) => item.id), ['kb-1'])
+  assert.deepEqual([secondPage.page, secondPage.pageSize, secondPage.total], [2, 2, 3])
+  assert.equal(browse({ pageSize: 100 }).pageSize, 100)
+  assert.equal(browse({ page: 4, pageSize: 2 }).list.length, 0)
+  assert.throws(() => browse({ pageSize: 101 }), { code: 1003 })
+  assert.throws(() => browse({ page: 0 }), { code: 1003 })
+  assert.throws(() => browse({ page: 1.5 }), { code: 1003 })
+})
+
+test('document search puts title matches first and scopes body matches to visible documents', () => {
+  const { call, login, mockDb } = setup()
+  const student = login('2024001')
+  const owner = login('2021002')
+  const admin = login('admin')
+  const searchIds = (token, keyword, clubId) =>
+    Array.from(
+      call('GET', '/api/ai/documents/search', token, {}, { keyword, clubId }),
+      (item) => item.id
+    )
+
+  assert.deepEqual(searchIds(student, '周五例会', 'c-1'), ['kb-1'])
+  assert.deepEqual(searchIds(student, '周五例会', 'c-2'), [])
+  assert.deepEqual(searchIds(student, '公章', 'c-1'), [])
+  assert.deepEqual(searchIds(admin, '公章', 'c-1'), [])
+  assert.deepEqual(searchIds(owner, '公章', 'c-1'), ['kb-4'])
+
+  mockDb.kbDocuments.push({ ...mockDb.kbDocuments[0], id: 'kb-title', title: '周五例会通知.txt' })
+  assert.deepEqual(searchIds(student, '周五例会', 'c-1'), ['kb-title', 'kb-1'])
+})
+
+test('admin lists all metadata and may upload; students may not', async () => {
   const { call, login, mockDb } = setup()
   const admin = login('admin')
   assert.equal(call('GET', '/api/kb/documents', admin).total, mockDb.kbDocuments.length)
@@ -77,9 +146,56 @@ test('admin lists all metadata and may upload; students may not', () => {
   form.append('file', new File(['演示内容'], '演示.txt'))
   form.append('visibility', 'manager')
   form.append('clubId', 'c-1')
-  assert.equal(call('POST', '/api/kb/documents', admin, form).visibility, 'manager')
-  assert.throws(() => call('POST', '/api/kb/documents', login('2024001'), form), /无权限/)
+  assert.equal((await call('POST', '/api/kb/documents', admin, form)).visibility, 'manager')
+  await assert.rejects(() => call('POST', '/api/kb/documents', login('2024001'), form), /无权限/)
   assert.equal(mockDb.aiAuditLogs[0].status, 'denied')
+})
+
+test('document preview requires login and uses current document visibility', () => {
+  const { call, login, mockDb } = setup()
+  const student = login('2024001')
+  const owner = login('2021002')
+  const admin = login('admin')
+  const preview = (id, token) => call('GET', `/api/ai/documents/${id}/content`, token)
+  const notFound = { code: 1404, message: '文档不存在' }
+
+  assert.throws(() => preview('kb-1'), { code: 401 })
+  assert.match(preview('kb-1', student).content, /周五例会/)
+  assert.throws(() => preview('kb-2', student), notFound)
+  assert.throws(() => preview('kb-4', admin), notFound)
+  assert.throws(() => preview('kb-missing', student), notFound)
+  assert.match(preview('kb-4', owner).content, /公章/)
+
+  const membership = { clubId: 'c-1', userId: 'u-student', role: 'member' }
+  mockDb.members.push(membership)
+  assert.match(preview('kb-2', student).content, /相机/)
+  mockDb.members.pop()
+  assert.throws(() => preview('kb-2', student), notFound)
+  assert.equal(mockDb.aiAuditLogs.length, 0)
+
+  call('DELETE', '/api/kb/documents/kb-1', owner)
+  assert.throws(() => preview('kb-1', student), notFound)
+  assert.equal(mockDb.kbDocumentText.has('kb-1'), false)
+})
+
+test('mock previews uploaded text literally and leaves other uploaded formats without content', async () => {
+  const { call, login } = setup()
+  const owner = login('2021002')
+  const text = '# 章程\n\n这里的 <strong> 是示例文字。'
+
+  async function upload(name, contents) {
+    const form = new FormData()
+    form.append('file', new File([contents], name))
+    form.append('visibility', 'public')
+    return call('POST', '/api/kb/documents', owner, form)
+  }
+
+  const doc = await upload('演示.md', text)
+  const pdf = await upload('演示.pdf', 'mock pdf data')
+  const preview = (id) => call('GET', `/api/ai/documents/${id}/content`, owner)
+  assert.equal(preview(doc.id).content, text)
+  assert.equal(preview(pdf.id).content, '')
+  assert.equal(Object.hasOwn(doc, 'content'), false)
 })
 
 test('conversations belong to their creator and audit logs are admin only', () => {

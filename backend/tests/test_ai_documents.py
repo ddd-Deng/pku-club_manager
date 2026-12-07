@@ -20,6 +20,7 @@ from app.documents import (
     check_size,
     extension_of,
     extract_text,
+    join_text_chunks,
     sanitize_filename,
     split_text,
 )
@@ -117,6 +118,18 @@ def test_chunks_are_about_500_characters_with_50_overlap():
     assert chunks[0] + chunks[1][50:] + chunks[2][50:] == text
     assert split_text("短文本") == ["短文本"]
     assert len(split_text("a" * 500)) == 1
+
+
+def test_join_text_chunks_restores_overlapping_text():
+    text = "第一段\n" + "甲" * 460 + "乙" * 470 + "\n第二段" + "丙" * 200
+    assert join_text_chunks(split_text(text)) == text
+
+
+def test_join_text_chunks_keeps_text_after_skipped_blank_chunks():
+    text = "甲" * 440 + " " * 510 + "\n" * 500 + "乙" * 100
+    chunks = split_text(text)
+    assert chunks == [text[:500], text[1350:]]
+    assert join_text_chunks(chunks) == "\n\n".join(chunks)
 
 
 def test_docx_unzipped_size_limit():
