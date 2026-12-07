@@ -352,9 +352,16 @@ mockRoute('GET', '/api/ai/documents/search', (ctx) => {
   }
   const clubId = readString(ctx.params, 'clubId')
   if (clubId) requireClub(clubId)
-  const list = retrievable(user, clubId)
-    .filter((item) => item.title.toLowerCase().includes(keyword))
-    .slice(0, 20)
+  const titleMatches: KbDocument[] = []
+  const bodyMatches: KbDocument[] = []
+  for (const document of retrievable(user, clubId)) {
+    if (document.title.toLowerCase().includes(keyword)) {
+      titleMatches.push(document)
+    } else if (mockDb.kbDocumentText.get(document.id)?.toLowerCase().includes(keyword)) {
+      bodyMatches.push(document)
+    }
+  }
+  const list = [...titleMatches, ...bodyMatches].slice(0, 20)
   record(user, 'search', list.length ? 'ok' : 'no_hit', {
     clubId: clubId || null,
     questionLength: keyword.length,

@@ -69,6 +69,27 @@ test('retrieval follows the four visibility levels and gives admin no extra acce
   assert.deepEqual(visibleLevels(login('2024001')), ['member', 'public'])
 })
 
+test('document search puts title matches first and scopes body matches to visible documents', () => {
+  const { call, login, mockDb } = setup()
+  const student = login('2024001')
+  const owner = login('2021002')
+  const admin = login('admin')
+  const searchIds = (token, keyword, clubId) =>
+    Array.from(
+      call('GET', '/api/ai/documents/search', token, {}, { keyword, clubId }),
+      (item) => item.id
+    )
+
+  assert.deepEqual(searchIds(student, '周五例会', 'c-1'), ['kb-1'])
+  assert.deepEqual(searchIds(student, '周五例会', 'c-2'), [])
+  assert.deepEqual(searchIds(student, '公章', 'c-1'), [])
+  assert.deepEqual(searchIds(admin, '公章', 'c-1'), [])
+  assert.deepEqual(searchIds(owner, '公章', 'c-1'), ['kb-4'])
+
+  mockDb.kbDocuments.push({ ...mockDb.kbDocuments[0], id: 'kb-title', title: '周五例会通知.txt' })
+  assert.deepEqual(searchIds(student, '周五例会', 'c-1'), ['kb-title', 'kb-1'])
+})
+
 test('admin lists all metadata and may upload; students may not', () => {
   const { call, login, mockDb } = setup()
   const admin = login('admin')
