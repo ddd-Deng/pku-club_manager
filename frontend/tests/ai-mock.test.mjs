@@ -466,3 +466,28 @@ test('daily quota is per account, shared by chat modes, and resets at Beijing mi
   assert.equal(usage().count, 1)
   assert.notEqual(usage().day, yesterday)
 })
+
+test('doc replacement retires old references, preserves access and permits visibility edits', async () => {
+  const { call, login } = setup()
+  const owner = login('2021002'),
+    student = login('2024001')
+  const form = new FormData()
+  form.append('file', new File(['new terms'], 'new.txt'))
+  form.append('clubId', 'c-1')
+  form.append('visibility', 'manager')
+  form.append('replaceId', 'kb-1')
+  const updated = await call('POST', '/api/kb/documents', owner, form)
+  assert.notEqual(updated.id, 'kb-1')
+  assert.equal(updated.visibility, 'public')
+  const path = '/api/ai/documents/' + updated.id + '/content'
+  const content = call('GET', path, student, {}, { chunkIndex: 0 })
+  assert.equal(content.content.slice(content.highlight.start, content.highlight.end), 'new terms')
+  assert.throws(() => call('GET', '/api/ai/documents/kb-1/content', student), { code: 1404 })
+  const edit = new FormData()
+  edit.append('visibility', 'manager')
+  const endpoint = '/api/kb/documents/' + updated.id + '/visibility'
+  assert.throws(() => call('PUT', endpoint, student, edit), { code: 403 })
+  call('PUT', endpoint, owner, edit)
+  assert.throws(() => call('GET', path, student), { code: 1404 })
+  assert.equal(call('GET', path, owner).content, 'new terms')
+})

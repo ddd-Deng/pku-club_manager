@@ -307,3 +307,23 @@ test('club finder shows evidence for real clubs and uses the same account quota'
   call('POST', '/api/ai/activity-search/interpret', token, { question: '本周末' })
   assert.equal([...mockDb.aiDailyModelUsage.values()][0].count, 2)
 })
+
+test('comparison restricts evidence to selected clubs and shares the daily balance', () => {
+  const { call, login, mockDb } = setup()
+  const token = login('2024001'),
+    ids = mockDb.clubs.slice(0, 2).map((c) => c.id)
+  const quota = () => call('GET', '/api/ai/quota', token)
+  const day = quota()
+  const compared = call('POST', '/api/ai/club-comparison', token, {
+    question: '未来两周的活动',
+    clubIds: ids
+  })
+  assert.equal(compared.criteria.days, 14)
+  assert.deepEqual(
+    Array.from(compared.clubs, (c) => c.id),
+    Array.from(ids)
+  )
+  for (const c of compared.clubs) for (const a of c.activities) assert.equal(a.clubId, c.id)
+  assert.equal(quota().remaining, day.remaining - 1)
+  assert.equal(call('GET', '/api/ai/quota', login('admin')).remaining, day.limit)
+})
