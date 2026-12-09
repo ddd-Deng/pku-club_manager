@@ -10,10 +10,10 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, timezone
 from typing import Literal
 
-from sqlalchemy import ColumnElement, and_, select
+from sqlalchemy import ColumnElement, and_, func, or_, select
 from sqlalchemy.orm import Session
 
-from app.common import plain_text
+from app.common import iso, plain_text
 from app.models import Activity, Club, Notice, Recruitment
 from app.serializers import club_data, registration_count
 from app.site_guide import GUIDE_CHARS, SECTION_IDS, match
@@ -84,6 +84,57 @@ class Source:
 def public_activity_filter() -> ColumnElement[bool]:
     """匿名可见的活动：已发布或已结束，且未删除。"""
     return and_(live_activity(), Activity.status.in_(PUBLIC_STATUSES))
+
+
+def discover_activities(db: Session, keyword, category, activity_type, start, end, page, page_size):
+    query = (
+        select(Activity, Club.name)
+        .join(Club, Club.id == Activity.club_id)
+        .where(public_activity_filter())
+    )
+    if keyword:
+        query = query.where(
+            or_(
+                Activity.title.contains(keyword, autoescape=True),
+                Activity.description.contains(keyword, autoescape=True),
+                Club.name.contains(keyword, autoescape=True),
+            )
+        )
+    if category:
+        query = query.where(Club.category == category)
+    if activity_type:
+        query = query.where(Activity.type == activity_type)
+    if start:
+        query = query.where(
+            Activity.start_time
+            >= start.replace(tzinfo=BEIJING).astimezone(UTC).replace(tzinfo=None)
+        )
+    if end:
+        query = query.where(
+            Activity.start_time < end.replace(tzinfo=BEIJING).astimezone(UTC).replace(tzinfo=None)
+        )
+    total = db.scalar(select(func.count()).select_from(query.subquery()))
+    rows = db.execute(
+        query.order_by(Activity.start_time, Activity.id)
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    )
+    return {
+        "list": [
+            {
+                "id": item.id,
+                "title": item.title,
+                "clubName": name,
+                "location": item.location,
+                "startTime": iso(item.start_time),
+                "endTime": iso(item.end_time),
+            }
+            for item, name in rows
+        ],
+        "total": total,
+        "page": page,
+        "pageSize": page_size,
+    }
 
 
 def beijing(value: datetime) -> str:

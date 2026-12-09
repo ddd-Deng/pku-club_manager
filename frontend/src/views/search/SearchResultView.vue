@@ -225,6 +225,7 @@ watch(
 <template>
   <div class="app-container search-view">
     <h2 class="app-section-title">搜索结果</h2>
+    <router-link :to="{name:'ai-qa',query:{tab:'activities'}}">用一句话找活动</router-link>
 
     <SearchBar
       v-model="keyword"

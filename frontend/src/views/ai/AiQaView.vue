@@ -6,6 +6,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { getActivityDetail } from '@/api/activity'
 import { getClubDetail } from '@/api/club'
 import { ApiError } from '@/api/request'
+import AiActivitySearch from '@/components/ai/AiActivitySearch.vue'
 import AiChatPanel from '@/components/ai/AiChatPanel.vue'
 import AiDocumentSearch from '@/components/ai/AiDocumentSearch.vue'
 import StateBlock from '@/components/StateBlock.vue'
@@ -20,6 +21,13 @@ const user = useUserStore()
 const chat = useAiChatStore()
 const activeTab = ref('chat')
 const sourceLoading = ref(false)
+watch(
+  () => route.query.tab,
+  (tab) => {
+    if (tab === 'activities') activeTab.value = tab
+  },
+  { immediate: true }
+)
 
 watch(
   () => [route.name, route.query.sourceType, route.query.sourceId] as const,
@@ -102,6 +110,9 @@ watch(
         <el-tab-pane name="documents" label="文档检索" lazy>
           <AiDocumentSearch @attached="activeTab = 'chat'" />
         </el-tab-pane>
+        <el-tab-pane name="activities" label="AI 找活动" lazy
+          ><AiActivitySearch :key="user.token"
+        /></el-tab-pane>
       </el-tabs>
     </el-card>
   </div>

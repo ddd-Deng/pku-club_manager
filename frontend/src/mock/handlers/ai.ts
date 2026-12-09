@@ -330,20 +330,24 @@ function recordFailure(plan: ChatPlan): void {
 }
 
 /** Mock 的同步和流式问答共用同一个账号额度，在开始生成时计数。 */
-function reserveModelCall(plan: ChatPlan): void {
-  const previous = mockDb.aiDailyModelUsage.get(plan.user.id)
+function takeQuota(user: MockUser, action: AiAuditAction, extra: Partial<AiAuditLog>): void {
+  const previous = mockDb.aiDailyModelUsage.get(user.id)
   const day = beijingDay.format(Date.now())
   const count = previous?.day === day ? previous.count : 0
   if (count >= DAILY_MODEL_LIMIT) {
-    record(plan.user, 'chat', 'denied', {
-      clubId: plan.clubId || null,
-      conversationId: plan.existing?.id ?? null,
-      questionLength: plan.question.length,
-      errorCode: 429
-    })
+    record(user, action, 'denied', { ...extra, errorCode: 429 })
     throw new MockError(429, AI_DAILY_CHAT_LIMIT_MESSAGE)
   }
-  mockDb.aiDailyModelUsage.set(plan.user.id, { day, count: count + 1 })
+  mockDb.aiDailyModelUsage.set(user.id, { day, count: count + 1 })
+}
+
+function reserveModelCall(plan: ChatPlan): void {
+  takeQuota(plan.user, 'chat', {clubId: plan.clubId || null, conversationId: plan.existing?.id ?? null, questionLength: plan.question.length})
+}
+
+export function reserveDiscoveryCall(user: MockUser, questionLength: number): void {
+  takeQuota(user, 'search', {questionLength})
+  record(user, 'search', 'ok', {questionLength})
 }
 
 /** 保存一问一答并记审计；流式只在正常结束时调用 */

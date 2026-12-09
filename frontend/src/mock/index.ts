@@ -18,6 +18,7 @@ import './handlers/activity'
 import './handlers/misc'
 import './handlers/admin'
 import './handlers/ai'
+import './handlers/discovery'
 
 /** 是否启用本地 mock：由环境变量 VITE_USE_MOCK 控制 */
 export function isMockEnabled(): boolean {
