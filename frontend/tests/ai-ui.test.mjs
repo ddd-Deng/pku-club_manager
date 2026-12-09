@@ -137,7 +137,7 @@ test('a first question fixes the club scope and reopening restores it for follow
   assert.equal(chat.attachment, null)
 })
 
-test('attaching replaces the draft document and sends it for only one question', async () => {
+test('a selected document is reused for follow-ups until removed and checked again on each send', async () => {
   const { chat, mockDb } = await setup()
   const first = mockDb.kbDocuments[0]
   const selected = { ...first, id: 'kb-selected', title: '指定附件.txt' }
@@ -157,12 +157,24 @@ test('attaching replaces the draft document and sends it for only one question',
   chat.draft = '请概括这份材料'
   await chat.send()
   assert.ok(chat.messages.at(-1).references.some((item) => item.docId === selected.id))
-  assert.equal(chat.attachment, null)
+  assert.equal(chat.attachment?.id, selected.id)
   assert.equal(chat.clubId, '')
 
   chat.draft = '继续聊聊'
   await chat.send()
   assert.equal(chat.messages.length, 4)
+  assert.ok(chat.messages.at(-1).references.some((item) => item.docId === selected.id))
+
+  selected.visibility = 'manager'
+  chat.draft = '还能查看吗'
+  await chat.send()
+  assert.ok(chat.sendError)
+  assert.equal(chat.messages.length, 4)
+  assert.equal(chat.draft, '还能查看吗')
+
+  chat.removeAttachment()
+  await chat.send()
+  assert.equal(chat.messages.length, 6)
   assert.ok(!chat.messages.at(-1).references.some((item) => item.docId === selected.id))
 })
 

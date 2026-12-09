@@ -11,6 +11,7 @@ import { AI_QUESTION_MAX_LENGTH, TOKEN_STORAGE_KEY } from '@/utils/constants'
 import { getToken } from '@/utils/storage'
 
 import AiClubSelect from './AiClubSelect.vue'
+import AiDocumentContentDialog from './AiDocumentContentDialog.vue'
 import AiConversationList from './AiConversationList.vue'
 
 /** 问答面板：/ai 页面与全局浮窗共用，状态在 aiChat store 中 */
@@ -21,6 +22,7 @@ const user = useUserStore()
 const router = useRouter()
 const showHistory = ref(false)
 const scroller = ref<HTMLElement>()
+const preview = ref<Pick<AiReference, 'id' | 'title'>>()
 
 const canSend = computed(
   () => Boolean(chat.draft.trim()) && !chat.sending && !chat.messagesLoading && !chat.messagesError
@@ -41,6 +43,12 @@ const progressText = computed(() => {
 })
 
 function openReference(reference: AiReference): void {
+  if (reference.type === 'document') {
+    if (user.token && user.token === getToken()) {
+      preview.value = { id: reference.docId ?? reference.id, title: reference.title }
+    }
+    return
+  }
   const target = referenceRoute(reference)
   if (target) void router.push(target)
 }
@@ -65,6 +73,7 @@ function handleStorageChange(event: StorageEvent): void {
     (event.key === TOKEN_STORAGE_KEY || event.key === null) &&
     user.token !== getToken()
   ) {
+    preview.value = undefined
     chat.reset()
   }
 }
@@ -72,6 +81,14 @@ function handleStorageChange(event: StorageEvent): void {
 watch(
   () => [chat.messages.length, chat.pendingQuestion, chat.streamText, showHistory.value],
   scrollToBottom
+)
+
+watch(
+  [() => user.token, () => chat.activeId],
+  () => {
+    preview.value = undefined
+  },
+  { flush: 'sync' }
 )
 
 onMounted(() => {
@@ -116,18 +133,23 @@ onBeforeUnmount(() => window.removeEventListener('storage', handleStorageChange)
             <div v-if="message.truncated" class="ai-panel__truncated">回答可能不完整</div>
             <div v-if="message.references.length > 0" class="ai-panel__references">
               <span>引用来源：</span>
-              <el-tag
+              <button
                 v-for="reference in message.references"
                 :key="`${reference.type}:${reference.id}`"
-                :type="AI_REFERENCE_TAG_TYPES[reference.type]"
-                :class="{ 'ai-panel__reference--link': referenceRoute(reference) }"
-                size="small"
-                effect="plain"
-                disable-transitions
+                type="button"
+                class="ai-panel__reference"
+                :disabled="reference.type !== 'document' && !referenceRoute(reference)"
                 @click="openReference(reference)"
               >
-                {{ referenceText(reference) }}
-              </el-tag>
+                <el-tag
+                  :type="AI_REFERENCE_TAG_TYPES[reference.type]"
+                  size="small"
+                  effect="plain"
+                  disable-transitions
+                >
+                  {{ referenceText(reference) }}
+                </el-tag>
+              </button>
             </div>
           </div>
           <template v-if="chat.pendingQuestion">
@@ -174,7 +196,7 @@ onBeforeUnmount(() => window.removeEventListener('storage', handleStorageChange)
       </div>
 
       <div v-if="chat.attachment" class="ai-panel__attachment">
-        <span>{{ 'type' in chat.attachment ? '问答来源' : '本轮资料' }}</span>
+        <span>问答来源</span>
         <strong>{{ attachmentText }}</strong>
         <el-button
           link
@@ -204,6 +226,7 @@ onBeforeUnmount(() => window.removeEventListener('storage', handleStorageChange)
         <el-button v-else type="primary" :disabled="!canSend" @click="chat.send()">发送</el-button>
       </div>
     </section>
+    <AiDocumentContentDialog :document="preview" @close="preview = undefined" />
   </div>
 </template>
 
@@ -290,7 +313,13 @@ onBeforeUnmount(() => window.removeEventListener('storage', handleStorageChange)
   color: var(--app-color-text-secondary);
 }
 
-.ai-panel__reference--link {
+.ai-panel__reference {
+  padding: 0;
+  background: transparent;
+  border: 0;
+}
+
+.ai-panel__reference:enabled {
   cursor: pointer;
 }
 
