@@ -75,7 +75,7 @@ export const AI_DAILY_CHAT_LIMIT_MESSAGE = '今日个人 AI 提问额度已用�
 /** AI 审计动作与结果中文名 */
 export const AI_AUDIT_ACTION_LABELS: Record<AiAuditAction, string> = {
   chat: '问答',
-  search: '文档检索',
+  search: '资料检索与 AI 发现',
   kb_upload: '上传文档',
   kb_delete: '删除文档',
   conversation_delete: '删除对话'

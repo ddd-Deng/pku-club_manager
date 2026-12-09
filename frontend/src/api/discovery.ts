@@ -1,5 +1,21 @@
-import type { ActivityFilters, ActivityIntent, FoundActivity, PageResult } from '@/types'
+import type {
+  ActivityFilters,
+  ActivityIntent,
+  ClubSuggestions,
+  FoundActivity,
+  PageResult
+} from '@/types'
 import { request } from './request'
+
+export function recommendClubs(question: string) {
+  return request<ClubSuggestions>({
+    method: 'POST',
+    url: '/api/ai/club-recommendations',
+    data: { question },
+    timeout: 70000,
+    silent: true
+  })
+}
 
 export function interpretActivities(question: string, filters: ActivityFilters) {
   return request<ActivityIntent>({

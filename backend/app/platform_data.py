@@ -137,6 +137,62 @@ def discover_activities(db: Session, keyword, category, activity_type, start, en
     }
 
 
+def recommend_public_clubs(
+    db: Session, interests: list[str], avoid: list[str], upcoming: bool, now: datetime
+):
+    """按匹配到的不同兴趣数排序。理由只摘录公开字段，近期定义为未来 30 天。"""
+    events = db.scalars(
+        select(Activity)
+        .where(upcoming_activity_filter(now), Activity.start_time < now + timedelta(days=30))
+        .order_by(Activity.start_time, Activity.id)
+    )
+    by_club = {}
+    for event in events:
+        by_club.setdefault(event.club_id, []).append(event)
+    ranked = []
+    for club in db.scalars(select(Club).order_by(Club.id)):
+        activities = by_club.get(club.id, [])
+        if upcoming and not activities:
+            continue
+        fields = [
+            ("名称", club.name),
+            ("标签", "、".join(club.tags)),
+            ("分类", club.category),
+            ("简介", plain_text(club.description)),
+            ("介绍", plain_text(club.introduction)),
+        ]
+        fields.extend(("近期活动", event.title) for event in activities)
+        if any(term.casefold() in value.casefold() for term in avoid for _, value in fields):
+            continue
+        reasons = []
+        for term in dict.fromkeys(interests):
+            for label, value in fields:
+                pos = value.lower().find(term.lower())
+                if pos >= 0:
+                    excerpt = value[max(0, pos - 24) : pos + len(term) + 48]
+                    reasons.append({"interest": term, "field": label, "quote": excerpt})
+                    break
+        if not reasons and (interests or not upcoming):
+            continue
+        event = activities[0] if activities else None
+        ranked.append(
+            {
+                "id": club.id,
+                "name": club.name,
+                "reasons": reasons,
+                "activity": {
+                    "id": event.id,
+                    "title": event.title,
+                    "startTime": iso(event.start_time),
+                }
+                if event
+                else None,
+            }
+        )
+    ranked.sort(key=lambda row: -len(row["reasons"]))
+    return ranked[:3]
+
+
 def beijing(value: datetime) -> str:
     """库中为不带时区的 UTC 时间，给模型看的一律转成北京时间。"""
     return value.replace(tzinfo=UTC).astimezone(BEIJING).strftime("%Y-%m-%d %H:%M")

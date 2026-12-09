@@ -59,7 +59,10 @@ def interpret(
     ]
     try:
         reply = model.chat(messages)
-        result = schema.model_validate_json(reply.content.strip())
+        content = reply.content.strip()
+        if content.startswith("```json\n") and content.endswith("\n```"):
+            content = content.removeprefix("```json\n").removesuffix("\n```")
+        result = schema.model_validate_json(content)
     except (LLMError, ValidationError):
         log("error", model=model.model, error_code=5000)
         fail(5000, "AI 未能解析这次需求，请换个说法或稍后重试", 503)

@@ -105,3 +105,60 @@ def test_invalid_model_filters_do_not_turn_into_unrestricted_search(catalog, mon
     assert exc.value.code == 5000
     with pytest.raises(ValidationError):
         ActivityFilters(start="2026-12-13T12:00", end="2026-12-12T12:00")
+
+
+def test_recommendations_use_public_evidence_and_check_upcoming(catalog):
+    from app.platform_data import recommend_public_clubs
+
+    with catalog() as db:
+        now = datetime(2026, 12, 12, 3, 30)
+        [club] = recommend_public_clubs(db, ["篮球"], [], True, now)
+        assert club["id"] == "sport"
+        assert club["reasons"][0]["quote"] == "篮球社"
+        assert club["activity"]["id"] == "1"
+        assert recommend_public_clubs(db, ["篮球"], ["体育竞技"], False, now) == []
+        assert recommend_public_clubs(db, ["摄影"], [], False, now) == []
+        assert recommend_public_clubs(db, [], [], False, now) == []
+        assert recommend_public_clubs(db, ["篮球"], [], True, now + timedelta(days=30)) == []
+
+
+def test_model_only_receives_active_preferences_and_cannot_supply_recommended_ids(
+    catalog, monkeypatch
+):
+    from app.routes.discovery import RecommendRequest, club_recommendations
+
+    request, model, calls = fake_request(
+        catalog, monkeypatch, '```json\n{"interests":["篮球"],"questions":["是否适合新手"]}\n```'
+    )
+    response = club_recommendations(RecommendRequest(question="喜欢篮球，刚入门"), request)
+    [club] = response["data"]["clubs"]
+    assert club["id"] == "sport"
+    assert response["data"]["preferences"]["questions"] == ["是否适合新手"]
+    assert "篮球社" not in model.calls[0][1]["content"]
+    assert calls == [("test", 20)]
+
+
+@pytest.mark.mysql
+def test_http_discovery_uses_real_account_quota_and_public_catalog(client, tokens):
+    from tests.conftest import headers
+
+    model = FakeLLM('{"filters":{"keyword":"篮球"}}')
+    client.app.state.llm = model
+    settings = client.app.state.settings
+    settings.llm_user_daily_limit = 2
+    auth = headers(tokens["student"])
+    path = "/api/ai/activity-search/"
+    assert client.post(path + "interpret", json={"question": "篮球"}).status_code == 401
+    intent = client.post(path + "interpret", headers=auth, json={"question": "搜篮球"}).json()
+    assert intent["code"] == 0
+    found = client.post(
+        path + "results", headers=auth, json={"filters": intent["data"]["filters"]}
+    ).json()
+    assert found["code"] == 0
+    assert any(a["clubName"] == "篮球社" for a in found["data"]["list"])
+    model.answer = '{"interests":["篮球"]}'
+    url = "/api/ai/club-recommendations"
+    rec = client.post(url, headers=auth, json={"question": "喜欢篮球"}).json()
+    assert rec["data"]["clubs"][0]["name"] == "篮球社"
+    assert client.post(url, headers=auth, json={"question": "还有呢"}).status_code == 429
+    assert len(model.calls) == 2

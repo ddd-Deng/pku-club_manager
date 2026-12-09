@@ -42,5 +42,62 @@ mockRoute('POST', '/api/ai/activity-search/results', (ctx) => {
       )
     })
     .sort((a, b) => Date.parse(a.startTime) - Date.parse(b.startTime) || a.id.localeCompare(b.id))
-  return paginate(rows, ctx.data.page, ctx.data.pageSize)
+  return paginate(rows, ctx.data.page, ctx.data.pageSize ?? 10)
+})
+
+mockRoute('POST', '/api/ai/club-recommendations', (ctx) => {
+  const user = requireAuth(ctx)
+  const text = String(ctx.data.question ?? '').trim()
+  if (!text || text.length > 500) throw new MockError(1003, '请输入 1–500 字的兴趣描述')
+  reserveDiscoveryCall(user, text.length)
+  const terms = new Set(mockDb.clubs.flatMap((c) => [...c.tags, c.category]))
+  const interests: string[] = []
+  const avoid: string[] = []
+  for (const term of terms) {
+    const index = text.indexOf(term)
+    if (index < 0) continue
+    if (/(?:不喜欢|排除|不想要|不要)$/.test(text.slice(0, index))) avoid.push(term)
+    else interests.push(term)
+  }
+  const upcoming = /最近|近期|有活动/.test(text)
+  const questions = /新手|入门|零基础/.test(text) ? ['是否适合零基础'] : []
+  const now = Date.now()
+  const clubs = mockDb.clubs
+    .flatMap((c) => {
+      const events = mockDb.activities
+        .filter(
+          (a) =>
+            a.clubId === c.id &&
+            a.status === 'published' &&
+            Date.parse(a.startTime) >= now &&
+            Date.parse(a.startTime) < now + 30 * 86400000
+        )
+        .sort((a, b) => Date.parse(a.startTime) - Date.parse(b.startTime))
+      if (upcoming && !events.length) return []
+      const fields = [
+        ['名称', c.name],
+        ['标签', c.tags.join('、')],
+        ['分类', c.category],
+        ['简介', c.description],
+        ...events.map((a) => ['近期活动', a.title])
+      ]
+      if (avoid.some((term) => fields.some(([, value]) => value.includes(term)))) return []
+      const reasons = interests.flatMap((interest) => {
+        const hit = fields.find(([, value]) => value.includes(interest))
+        return hit ? [{ interest, field: hit[0], quote: hit[1] }] : []
+      })
+      if (!reasons.length && (interests.length || !upcoming)) return []
+      const event = events[0]
+      return [
+        {
+          id: c.id,
+          name: c.name,
+          reasons,
+          activity: event ? { id: event.id, title: event.title, startTime: event.startTime } : null
+        }
+      ]
+    })
+    .sort((a, b) => b.reasons.length - a.reasons.length || a.id.localeCompare(b.id))
+    .slice(0, 3)
+  return { clubs, preferences: { interests, avoid, upcoming, questions } }
 })
