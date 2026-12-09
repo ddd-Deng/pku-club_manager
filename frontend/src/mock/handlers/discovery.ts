@@ -101,3 +101,57 @@ mockRoute('POST', '/api/ai/club-recommendations', (ctx) => {
     .slice(0, 3)
   return { clubs, preferences: { interests, avoid, upcoming, questions } }
 })
+
+mockRoute('POST', '/api/ai/club-comparison', (ctx) => {
+  const user = requireAuth(ctx)
+  const { clubIds, question, previous } = ctx.data as {
+    clubIds: string[]
+    question: string
+    previous?: import('@/types').ComparisonCriteria
+  }
+  if (
+    !Array.isArray(clubIds) ||
+    clubIds.length < 2 ||
+    clubIds.length > 3 ||
+    new Set(clubIds).size !== clubIds.length ||
+    !question?.trim() ||
+    question.length > 500
+  )
+    throw new MockError(1003, '请选择二至三个不同的社团并输入比较要求')
+  reserveDiscoveryCall(user, question.length)
+  const fields: import('@/types').ComparisonCriteria['fields'] = []
+  if (/活动/.test(question)) fields.push('activities')
+  if (/招新|新手|入门/.test(question)) fields.push('recruitment')
+  if (/简介|兴趣/.test(question)) fields.push('profile')
+  if (!fields.length)
+    fields.push(...(previous?.fields ?? (['activities', 'recruitment', 'profile'] as const)))
+  const days = /两周/.test(question) ? 14 : /一周/.test(question) ? 7 : (previous?.days ?? 14)
+  const now = Date.now()
+  const today = new Date(now + 8 * 3600000).toISOString().slice(0, 10)
+  const clubs = clubIds.map((id) => {
+    const club = mockDb.clubs.find((c) => c.id === id)
+    if (!club) throw new MockError(1404, '所选社团已不存在，请重新选择')
+    const events = mockDb.activities
+      .filter(
+        (a) =>
+          a.clubId === id &&
+          a.status === 'published' &&
+          Date.parse(a.startTime) >= now &&
+          Date.parse(a.startTime) < now + days * 86400000
+      )
+      .sort((a, b) => Date.parse(a.startTime) - Date.parse(b.startTime))
+    const post = mockDb.recruitments
+      .filter((r) => r.clubId === id && r.deadline >= today)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]
+    return {
+      id,
+      name: club.name,
+      ...(fields.includes('profile') ? { profile: club.description } : {}),
+      ...(fields.includes('activities')
+        ? { activityCount: events.length, activities: events.slice(0, 3) }
+        : {}),
+      ...(fields.includes('recruitment') ? { recruitment: post ?? null } : {})
+    }
+  })
+  return { criteria: { days, fields, note: '' }, clubs }
+})

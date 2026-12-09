@@ -162,3 +162,22 @@ def test_http_discovery_uses_real_account_quota_and_public_catalog(client, token
     assert rec["data"]["clubs"][0]["name"] == "篮球社"
     assert client.post(url, headers=auth, json={"question": "还有呢"}).status_code == 429
     assert len(model.calls) == 2
+
+
+def test_compare_only_selected_clubs_and_public_activity_window(catalog):
+    from app.platform_data import compare_public_clubs
+    from app.routes.discovery import CompareRequest
+
+    with catalog.begin() as db:
+        db.add(Club(id="other", name="其他社团", category="文化艺术", founded_at=date(2018, 1, 1)))
+        db.flush()
+        a, b = compare_public_clubs(
+            db, ["other", "sport"], 14, ["activities", "profile"], datetime(2026, 12, 12, 3, 30)
+        )
+        assert a["activityCount"] == 0 and b["activityCount"] == 2
+        assert [row["id"] for row in b["activities"]] == ["1", "3"]
+        assert "recruitment" not in b
+        with pytest.raises(BusinessError):
+            compare_public_clubs(db, ["sport", "missing"], 14, [], datetime.now())
+    with pytest.raises(ValidationError):
+        CompareRequest(question="比较", clubIds=["sport", "sport"])

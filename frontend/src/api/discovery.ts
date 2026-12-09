@@ -35,3 +35,17 @@ export function findActivities(filters: ActivityFilters, page: number) {
     silent: true
   })
 }
+
+export function compareClubs(
+  question: string,
+  clubIds: string[],
+  previous?: import('@/types').ComparisonCriteria
+) {
+  return request<import('@/types').ClubComparison>({
+    method: 'POST',
+    url: '/api/ai/club-comparison',
+    data: { question, clubIds, previous },
+    silent: true,
+    timeout: 70000
+  })
+}

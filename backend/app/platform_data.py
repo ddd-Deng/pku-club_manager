@@ -13,7 +13,7 @@ from typing import Literal
 from sqlalchemy import ColumnElement, and_, func, or_, select
 from sqlalchemy.orm import Session
 
-from app.common import iso, plain_text
+from app.common import fail, iso, plain_text
 from app.models import Activity, Club, Notice, Recruitment
 from app.serializers import club_data, registration_count
 from app.site_guide import GUIDE_CHARS, SECTION_IDS, match
@@ -418,3 +418,50 @@ def visible_refs(db: Session, refs: Iterable[dict]) -> set[tuple[str, str]]:
             ),
         )
     return alive
+
+
+def compare_public_clubs(
+    db: Session, club_ids: list[str], days: int, fields: list[str], now: datetime
+):
+    """按用户选中顺序返回公开依据，不将社团资料或用户历史送入模型。"""
+    clubs = {c.id: c for c in db.scalars(select(Club).where(Club.id.in_(club_ids)))}
+    rows = []
+    for ident in club_ids:
+        club = clubs.get(ident)
+        if club is None:
+            fail(1404, "所选社团已不存在，请重新选择")
+        row = {"id": ident, "name": club.name}
+        if "profile" in fields:
+            row["profile"] = plain_text(club.description)
+        if "activities" in fields:
+            query = select(Activity).where(
+                Activity.club_id == ident,
+                upcoming_activity_filter(now),
+                Activity.start_time < now + timedelta(days=days),
+            )
+            row["activityCount"] = db.scalar(select(func.count()).select_from(query.subquery()))
+            row["activities"] = [
+                {"id": a.id, "title": a.title, "startTime": iso(a.start_time)}
+                for a in db.scalars(query.order_by(Activity.start_time, Activity.id).limit(3))
+            ]
+        if "recruitment" in fields:
+            post = db.scalar(
+                select(Recruitment)
+                .where(
+                    Recruitment.club_id == ident,
+                    Recruitment.deadline >= now.replace(tzinfo=UTC).astimezone(BEIJING).date(),
+                )
+                .order_by(Recruitment.created_at.desc(), Recruitment.id)
+                .limit(1)
+            )
+            row["recruitment"] = (
+                {
+                    "title": post.title,
+                    "content": plain_text(post.content),
+                    "deadline": post.deadline.isoformat(),
+                }
+                if post
+                else None
+            )
+        rows.append(row)
+    return rows

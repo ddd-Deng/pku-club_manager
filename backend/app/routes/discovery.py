@@ -1,12 +1,17 @@
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Request
 from pydantic import Field, model_validator
 
 from app.common import ok, utcnow
 from app.discovery import Question, interpret
-from app.platform_data import BEIJING, discover_activities, recommend_public_clubs
+from app.platform_data import (
+    BEIJING,
+    compare_public_clubs,
+    discover_activities,
+    recommend_public_clubs,
+)
 from app.schemas import ActivityType, Category, Payload
 from app.security import CurrentUser, Db
 
@@ -112,3 +117,42 @@ def activity_results(payload: SearchPage, db: Db, user: CurrentUser):
             payload.page_size,
         )
     )
+
+
+class ComparisonCriteria(Payload):
+    days: Annotated[int, Field(ge=1, le=365)] = 14
+    fields: Annotated[
+        list[Literal["activities", "recruitment", "profile"]], Field(min_length=1, max_length=3)
+    ]
+    note: Annotated[str, Field(max_length=180)] = ""
+
+
+class CompareRequest(Payload):
+    question: Question
+    club_ids: Annotated[
+        list[Annotated[str, Field(min_length=1, max_length=36)]], Field(min_length=2, max_length=3)
+    ]
+    previous: ComparisonCriteria | None = None
+
+    @model_validator(mode="after")
+    def distinct_clubs(self):
+        if len(set(self.club_ids)) != len(self.club_ids):
+            raise ValueError("请选不同的社团")
+        return self
+
+
+@router.post("/club-comparison")
+def compare_clubs(payload: CompareRequest, request: Request):
+    criteria = interpret(
+        request,
+        payload.question,
+        "解析比较所选社团的要求。询问未来活动选 activities，招新、入门要求选 recruitment，"
+        "兴趣或简介选 profile。days 是从现在起的天数，未来两周为14。保留用户要求沿用的条件。"
+        "未支持的条件在 note 中说明，不作事实判断。无特定要求时比较全部三项。",
+        {"previous": payload.previous.model_dump() if payload.previous else {}},
+        ComparisonCriteria,
+    )
+    now = utcnow()
+    with request.app.state.sessions() as db:
+        clubs = compare_public_clubs(db, payload.club_ids, criteria.days, criteria.fields, now)
+    return ok({"criteria": criteria.model_dump(), "clubs": clubs})
