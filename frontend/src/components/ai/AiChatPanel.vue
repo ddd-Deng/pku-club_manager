@@ -196,7 +196,7 @@ onBeforeUnmount(() => window.removeEventListener('storage', handleStorageChange)
       </div>
 
       <div v-if="chat.attachment" class="ai-panel__attachment">
-        <span>{{ 'type' in chat.attachment ? '问答来源' : '本轮资料' }}</span>
+        <span>问答来源</span>
         <strong>{{ attachmentText }}</strong>
         <el-button
           link

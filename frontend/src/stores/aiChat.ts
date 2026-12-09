@@ -201,7 +201,6 @@ export const useAiChatStore = defineStore('aiChat', () => {
         }
       )
       draft.value = ''
-      if (source && !('type' in source)) attachedSource.value = null
       void loadConversations()
     } catch (error) {
       if (current === session && checkSession()) sendError.value = aiApi.chatErrorMessage(error)
