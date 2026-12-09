@@ -380,7 +380,7 @@ def test_references_contain_only_cited_documents_and_line_is_removed(cite):
     assert result["answer"] == stored["content"] == "周三开会。"
     assert doc_ids(result["references"]) == doc_ids(stored["references"]) == ["open"]
     # 文档保留 docId，并带来源类型与通用的 id；不含内部字段 cited
-    assert set(stored["references"][0]) == {"type", "id", "docId", "title"}
+    assert set(stored["references"][0]) == {"type", "id", "docId", "title", "chunkIndex"}
     assert stored["references"][0]["type"] == "document"
 
 
@@ -604,3 +604,23 @@ def test_replace_and_restrict_document(client, tokens):
     expect(content(new["id"], "student"), 200, 1404)
     assert data(content(new["id"], "owner"))["content"] == "revised"
     expect(upload(client, tokens["owner"], b"stale", replaceId=old["id"]), 200, 1404)
+
+
+def test_preview_highlights_exact_chunk_with_non_bmp_and_overlap(client, tokens):
+    text = "😀" * 455 + "甲" * 120 + "乙" * 330
+    doc = data(upload(client, tokens["owner"], text.encode()))
+    value = data(
+        client.get(
+            "/api/ai/documents/" + doc["id"] + "/content?chunkIndex=1",
+            headers=headers(tokens["student"]),
+        )
+    )
+    bounds = value["highlight"]
+    from app.documents import split_text
+
+    assert (
+        value["content"]
+        .encode("utf-16-le")[bounds["start"] * 2 : bounds["end"] * 2]
+        .decode("utf-16-le")
+        == split_text(text)[1]
+    )

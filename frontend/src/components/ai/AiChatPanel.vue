@@ -22,7 +22,7 @@ const user = useUserStore()
 const router = useRouter()
 const showHistory = ref(false)
 const scroller = ref<HTMLElement>()
-const preview = ref<Pick<AiReference, 'id' | 'title'>>()
+const preview = ref<Pick<AiReference, 'id' | 'title' | 'chunkIndex'>>()
 
 const canSend = computed(
   () => Boolean(chat.draft.trim()) && !chat.sending && !chat.messagesLoading && !chat.messagesError
@@ -45,7 +45,11 @@ const progressText = computed(() => {
 function openReference(reference: AiReference): void {
   if (reference.type === 'document') {
     if (user.token && user.token === getToken()) {
-      preview.value = { id: reference.docId ?? reference.id, title: reference.title }
+      preview.value = {
+        id: reference.docId ?? reference.id,
+        title: reference.title,
+        chunkIndex: reference.chunkIndex
+      }
     }
     return
   }

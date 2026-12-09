@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { nextTick, ref, watch } from 'vue'
 
 import { getDocumentContent } from '@/api/ai'
 import StateBlock from '@/components/StateBlock.vue'
@@ -7,11 +7,18 @@ import { useUserStore } from '@/stores/user'
 import type { KbDocument } from '@/types/ai'
 import { getToken } from '@/utils/storage'
 
-const props = defineProps<{ document: Pick<KbDocument, 'id' | 'title'> | undefined }>()
+const props = defineProps<{
+  document: (Pick<KbDocument, 'id' | 'title'> & { chunkIndex?: number }) | undefined
+}>()
 const emit = defineEmits<{ close: [] }>()
 const user = useUserStore()
 
 const content = ref('')
+const highlight = ref<{ start: number; end: number }>()
+const mark = ref<HTMLElement>()
+function locate() {
+  mark.value?.scrollIntoView({ block: 'center' })
+}
 const loading = ref(false)
 const errorMessage = ref('')
 let latestRequest = 0
@@ -19,6 +26,7 @@ let latestRequest = 0
 async function loadData(): Promise<void> {
   const request = ++latestRequest
   const document = props.document
+  highlight.value = undefined
   content.value = ''
   errorMessage.value = ''
   const token = user.token
@@ -27,14 +35,21 @@ async function loadData(): Promise<void> {
   if (!document || !isCurrent()) return
   loading.value = true
   try {
-    const result = await getDocumentContent(document.id)
-    if (isCurrent()) content.value = result.content
+    const result = await getDocumentContent(document.id, document.chunkIndex)
+    if (isCurrent()) {
+      content.value = result.content
+      highlight.value = result.highlight
+    }
   } catch (error) {
     if (isCurrent()) {
       errorMessage.value = error instanceof Error ? error.message : '正文加载失败'
     }
   } finally {
-    if (isCurrent()) loading.value = false
+    if (isCurrent()) {
+      loading.value = false
+      await nextTick()
+      if (isCurrent()) locate()
+    }
   }
 }
 
@@ -47,6 +62,7 @@ watch(() => props.document, loadData, { immediate: true })
     :title="document?.title ?? '文档正文'"
     width="min(720px, calc(100vw - 32px))"
     append-to-body
+    @opened="locate"
     @update:model-value="(visible: boolean) => !visible && emit('close')"
   >
     <StateBlock
@@ -57,7 +73,11 @@ watch(() => props.document, loadData, { immediate: true })
       @retry="loadData"
     >
       <div class="ai-document-content__text" role="region" aria-label="文档正文" tabindex="0">
-        {{ content }}
+        <template v-if="highlight"
+          >{{ content.slice(0, highlight.start)
+          }}<mark ref="mark">{{ content.slice(highlight.start, highlight.end) }}</mark
+          >{{ content.slice(highlight.end) }}</template
+        ><template v-else>{{ content }}</template>
       </div>
     </StateBlock>
   </el-dialog>

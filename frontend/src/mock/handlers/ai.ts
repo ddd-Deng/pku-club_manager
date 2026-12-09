@@ -332,6 +332,7 @@ function planChat(ctx: MockContext): ChatPlan {
             type: 'document',
             id: item.id,
             docId: item.id,
+            chunkIndex: 0,
             title: item.title
           })),
           ...platformReferences(question, clubId)
@@ -502,7 +503,13 @@ mockRoute('GET', '/api/ai/documents/:id/content', (ctx): KbDocumentContent => {
   if (!retrievable(user, '').some((document) => document.id === id)) {
     throw new MockError(1404, '文档不存在')
   }
-  return { content: mockDb.kbDocumentText.get(id) ?? '' }
+  const content = mockDb.kbDocumentText.get(id) ?? ''
+  return {
+    content,
+    ...(Number(ctx.params.chunkIndex) === 0 && content
+      ? { highlight: { start: 0, end: Math.min(500, content.length) } }
+      : {})
+  }
 })
 
 mockRoute('GET', '/api/ai/conversations', (ctx) => {

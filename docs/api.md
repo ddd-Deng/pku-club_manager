@@ -1444,3 +1444,5 @@
 ### 知识库资料维护
 
 上传接口可传 replaceId 和对应 clubId，以新 ID 原子替换同社团文档，继承提交时的可见级别，解析失败保留旧版。旧引用重新打开返回 1404。社长限本人管理社团，系统管理员可管理全站。PUT /api/kb/documents/{id}/visibility 接收 FormData 的 visibility，返回更新的文档元数据，一并更新片段权限。
+
+文档引用可附带 chunkIndex，来自模型明确引用的首个文档片段。正文接口接受可选 chunkIndex，重新校验权限后返回 content 和可选 highlight（UTF-16 起止偏移，左闭右开）。旧引用和未标注片段的回答仍可打开全文。
