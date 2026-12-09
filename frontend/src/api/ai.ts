@@ -1,3 +1,4 @@
+import type { AiQuota } from '@/types'
 import type {
   AiChatPayload,
   AiChatResult,
@@ -139,7 +140,7 @@ export function deleteConversation(id: string): Promise<null> {
 }
 
 export function getAiQuota() {
-  return request<import('@/types/ai').AiQuota>({
+  return request<AiQuota>({
     method: 'GET',
     url: '/api/ai/quota',
     silent: true

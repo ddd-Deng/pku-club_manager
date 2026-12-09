@@ -1,3 +1,4 @@
+import type { ComparisonCriteria, ClubComparison } from '@/types'
 import type {
   ActivityFilters,
   ActivityIntent,
@@ -39,9 +40,9 @@ export function findActivities(filters: ActivityFilters, page: number) {
 export function compareClubs(
   question: string,
   clubIds: string[],
-  previous?: import('@/types').ComparisonCriteria
+  previous?: ComparisonCriteria
 ) {
-  return request<import('@/types').ClubComparison>({
+  return request<ClubComparison>({
     method: 'POST',
     url: '/api/ai/club-comparison',
     data: { question, clubIds, previous },

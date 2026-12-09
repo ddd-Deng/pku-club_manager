@@ -1,3 +1,4 @@
+import type { ComparisonCriteria } from '@/types'
 import type { ActivityFilters } from '@/types'
 import { ACTIVITY_TYPES, CLUB_CATEGORIES, PUBLIC_ACTIVITY_STATUSES } from '@/utils/constants'
 import { mockDb } from '../db'
@@ -107,7 +108,7 @@ mockRoute('POST', '/api/ai/club-comparison', (ctx) => {
   const { clubIds, question, previous } = ctx.data as {
     clubIds: string[]
     question: string
-    previous?: import('@/types').ComparisonCriteria
+    previous?: ComparisonCriteria
   }
   if (
     !Array.isArray(clubIds) ||
@@ -119,7 +120,7 @@ mockRoute('POST', '/api/ai/club-comparison', (ctx) => {
   )
     throw new MockError(1003, '请选择二至三个不同的社团并输入比较要求')
   reserveDiscoveryCall(user, question.length)
-  const fields: import('@/types').ComparisonCriteria['fields'] = []
+  const fields: ComparisonCriteria['fields'] = []
   if (/活动/.test(question)) fields.push('activities')
   if (/招新|新手|入门/.test(question)) fields.push('recruitment')
   if (/简介|兴趣/.test(question)) fields.push('profile')
