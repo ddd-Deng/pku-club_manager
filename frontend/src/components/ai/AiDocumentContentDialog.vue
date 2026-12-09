@@ -7,7 +7,7 @@ import { useUserStore } from '@/stores/user'
 import type { KbDocument } from '@/types/ai'
 import { getToken } from '@/utils/storage'
 
-const props = defineProps<{ document: KbDocument | undefined }>()
+const props = defineProps<{ document: Pick<KbDocument, 'id' | 'title'> | undefined }>()
 const emit = defineEmits<{ close: [] }>()
 const user = useUserStore()
 
