@@ -553,3 +553,18 @@ mockRoute('GET', '/api/admin/ai/audit-logs', (ctx) => {
   )
   return paginate(list, ctx.params.page, ctx.params.pageSize ?? 10)
 })
+
+mockRoute('GET', '/api/ai/quota', (ctx) => {
+  const user = requireAuth(ctx)
+  const entry = mockDb.aiDailyModelUsage.get(user.id)
+  const used = entry?.day === beijingDay.format(Date.now()) ? entry.count : 0
+  const local = new Date(Date.now() + 8 * 3600000)
+  local.setUTCHours(24, 0, 0, 0)
+  const resetsAt = new Date(local.getTime() - 8 * 3600000).toISOString()
+  return {
+    limit: DAILY_MODEL_LIMIT,
+    used,
+    remaining: Math.max(0, DAILY_MODEL_LIMIT - used),
+    resetsAt
+  }
+})

@@ -137,3 +137,11 @@ export function getConversation(id: string): Promise<AiConversationDetail> {
 export function deleteConversation(id: string): Promise<null> {
   return request<null>({ method: 'DELETE', url: `/api/ai/conversations/${id}` })
 }
+
+export function getAiQuota() {
+  return request<import('@/types/ai').AiQuota>({
+    method: 'GET',
+    url: '/api/ai/quota',
+    silent: true
+  })
+}

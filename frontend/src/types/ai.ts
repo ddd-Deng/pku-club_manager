@@ -159,3 +159,10 @@ export interface AiAuditQuery extends PageQuery {
   from?: string
   to?: string
 }
+
+export interface AiQuota {
+  limit: number
+  used: number
+  remaining: number
+  resetsAt: string
+}

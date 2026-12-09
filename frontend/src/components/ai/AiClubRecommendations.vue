@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { refreshAiQuota } from '@/composables/aiQuota'
 import { ref } from 'vue'
 import { recommendClubs } from '@/api/discovery'
 import { chatErrorMessage } from '@/api/ai'
@@ -27,6 +28,7 @@ async function submit() {
   } catch (cause) {
     if (token === user.token && token === getToken()) error.value = chatErrorMessage(cause)
   } finally {
+    refreshAiQuota()
     busy.value = false
   }
 }

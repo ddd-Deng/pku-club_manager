@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AiQuotaBalance from '@/components/ai/AiQuotaBalance.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 
@@ -213,6 +214,7 @@ onBeforeUnmount(() => window.removeEventListener('storage', handleStorageChange)
         </el-button>
       </div>
 
+      <AiQuotaBalance v-if="props.compact" />
       <div class="ai-panel__composer">
         <el-input
           v-model="chat.draft"

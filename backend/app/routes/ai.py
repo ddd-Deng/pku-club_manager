@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from starlette.concurrency import run_in_threadpool
 
 from app import audit
-from app.ai_quota import QuotaExceeded, consume_daily_quota
+from app.ai_quota import QuotaExceeded, consume_daily_quota, daily_balance
 from app.common import BusinessError, fail, ok, page_result, utcnow
 from app.documents import join_text_chunks
 from app.llm_client import ChatModel, LLMError, is_truncated
@@ -549,6 +549,12 @@ def search_knowledge(
         latency_ms=audit.elapsed_ms(started),
     )
     return ok([kb_document_data(db, item) for item in found])
+
+
+@router.get("/quota")
+def quota(request: Request, response: Response, db: Db, user: CurrentUser):
+    response.headers["Cache-Control"] = "private, no-store"
+    return ok(daily_balance(db, user.id, request.app.state.settings.llm_user_daily_limit, utcnow()))
 
 
 @router.get("/documents/{document_id}/content")

@@ -624,3 +624,15 @@ def test_preview_highlights_exact_chunk_with_non_bmp_and_overlap(client, tokens)
         .decode("utf-16-le")
         == split_text(text)[1]
     )
+
+
+def test_balance_is_read_only_and_account_scoped(client, tokens, library):
+    def balance(role):
+        return data(client.get("/api/ai/quota", headers=headers(tokens[role])))
+
+    initial = balance("student")
+    assert initial["remaining"] == initial["limit"] and initial["used"] == 0
+    assert initial["resetsAt"].endswith("16:00:00Z")
+    data(ask(client, tokens["student"]))
+    assert balance("student")["remaining"] == initial["remaining"] - 1
+    assert balance("owner")["used"] == 0

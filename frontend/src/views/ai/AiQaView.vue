@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AiQuotaBalance from '@/components/ai/AiQuotaBalance.vue'
 import { ElMessage } from 'element-plus'
 import { onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -109,6 +110,7 @@ watch(
   <div class="app-container">
     <el-card class="ai-view" shadow="never">
       <h2 class="app-section-title">AI 知识库问答</h2>
+      <AiQuotaBalance />
       <el-alert
         v-if="sessionChanged"
         title="登录状态已在其他页面更改，请刷新后继续。"

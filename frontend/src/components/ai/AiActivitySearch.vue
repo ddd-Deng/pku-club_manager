@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { refreshAiQuota } from '@/composables/aiQuota'
 import { computed, ref } from 'vue'
 import { interpretActivities, findActivities } from '@/api/discovery'
 import { chatErrorMessage } from '@/api/ai'
@@ -53,6 +54,7 @@ async function search(parse: boolean, page = 1) {
   } catch (cause) {
     if (current()) error.value = chatErrorMessage(cause)
   } finally {
+    if (parse) refreshAiQuota()
     busy.value = false
   }
 }
