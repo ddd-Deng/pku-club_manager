@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from typing import Annotated
 
 from fastapi import APIRouter, File, Form, Query, Request, UploadFile
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 
 from app import audit
 from app.common import BusinessError, fail, ok, page_result, utcnow
@@ -60,6 +60,7 @@ def upload_document(
     file: Annotated[UploadFile | None, File()] = None,
     visibility: Annotated[str, Form()] = "",
     clubId: Annotated[str, Form(max_length=36)] = "",
+    replaceId: Annotated[str, Form(max_length=36)] = "",
 ):
     sessions, started, who = request.app.state.sessions, time.monotonic(), {}
     with audited_denial(sessions, "kb_upload", who), sessions.begin() as db:
@@ -70,7 +71,7 @@ def upload_document(
 
     if file is None:
         fail(1003, "请选择文件")
-    if visibility not in LEVELS:
+    if not replaceId and visibility not in LEVELS:
         fail(1003, "可见级别不合法")
     filename = sanitize_filename(file.filename)
     extension = extension_of(filename)
@@ -84,6 +85,13 @@ def upload_document(
         user = authenticate(request, db)
         who.update(club_id=club_id)
         managed_club(db, user, club_id, lock=True)  # 解析期间权限可能已变化
+        if replaceId:
+            old = active_document(db, replaceId)
+            if old.club_id != club_id:
+                fail(1404, "文档不存在")
+            visibility = old.visibility
+            old.deleted_at = utcnow()
+            db.execute(delete(KbChunk).where(KbChunk.document_id == old.id))
         document = KbDocument(
             club_id=club_id,
             title=filename,
@@ -134,19 +142,43 @@ def list_documents(
     return ok(page_result(db, query, page, pageSize, lambda item: kb_document_data(db, item)))
 
 
+def active_document(db, document_id):
+    item = db.scalar(
+        select(KbDocument)
+        .where(KbDocument.id == document_id, KbDocument.deleted_at.is_(None))
+        .with_for_update()
+    )
+    if item is None:
+        fail(1404, "文档不存在")
+    return item
+
+
+@router.put("/documents/{document_id}/visibility")
+def change_visibility(document_id: str, request: Request, visibility: Annotated[str, Form()]):
+    if visibility not in LEVELS:
+        fail(1003, "可见级别不合法")
+    sessions, who = request.app.state.sessions, {}
+    with audited_denial(sessions, "kb_upload", who), sessions.begin() as db:
+        user = authenticate(request, db)
+        item = active_document(db, document_id)
+        who.update(user_id=user.id, club_id=item.club_id)
+        managed_club(db, user, item.club_id)
+        item.visibility = visibility
+        db.execute(
+            update(KbChunk).where(KbChunk.document_id == item.id).values(visibility=visibility)
+        )
+        result = kb_document_data(db, item)
+    audit.record(sessions, **who, action="kb_upload", status="ok", ref_doc_ids=[document_id])
+    return ok(result)
+
+
 @router.delete("/documents/{document_id}")
 def delete_document(document_id: str, request: Request):
     sessions, started, who = request.app.state.sessions, time.monotonic(), {}
     with audited_denial(sessions, "kb_delete", who), sessions.begin() as db:
         user = authenticate(request, db)
         who.update(user_id=user.id)
-        document = db.scalar(
-            select(KbDocument)
-            .where(KbDocument.id == document_id, KbDocument.deleted_at.is_(None))
-            .with_for_update()
-        )
-        if document is None:
-            fail(1404, "文档不存在")
+        document = active_document(db, document_id)
         who.update(club_id=document.club_id)
         managed_club(db, user, document.club_id)
         document.deleted_at = utcnow()

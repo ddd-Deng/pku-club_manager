@@ -4,7 +4,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import type { UploadFile, UploadInstance } from 'element-plus'
 import { computed, onMounted, ref, watch } from 'vue'
 
-import { deleteDocument, getDocuments, uploadDocument } from '@/api/kb'
+import { changeDocumentVisibility, deleteDocument, getDocuments, uploadDocument } from '@/api/kb'
 import StateBlock from '@/components/StateBlock.vue'
 import type { KbDocument, KbVisibility } from '@/types/ai'
 import { KB_EXTENSIONS, KB_PRIVACY_NOTICE, KB_VISIBILITY_LABELS } from '@/utils/constants'
@@ -34,6 +34,48 @@ const file = ref<File | null>(null)
 const fileError = ref('')
 const visibility = ref<KbVisibility | ''>('')
 const uploading = ref(false)
+const editing = ref<KbDocument>()
+const editFile = ref<File>()
+const editLevel = ref<KbVisibility>('public')
+const saving = ref(false)
+
+function edit(item: KbDocument) {
+  editing.value = item
+  editLevel.value = item.visibility
+  editFile.value = undefined
+}
+async function saveEdit() {
+  const item = editing.value
+  if (!item || saving.value) return
+  const replacement = editFile.value
+  if (replacement) {
+    const error = checkKbFile(replacement)
+    if (error) {
+      ElMessage.error(error)
+      return
+    }
+  }
+  saving.value = true
+  try {
+    if (replacement) {
+      await uploadDocument({
+        file: replacement,
+        clubId: item.clubId,
+        visibility: item.visibility,
+        replaceId: item.id
+      })
+    } else {
+      await changeDocumentVisibility(item.id, editLevel.value)
+    }
+    editing.value = undefined
+    ElMessage.success(replacement ? '新版已替换旧文档' : '可见级别已更新')
+    await loadData()
+  } catch {
+    /* 请求层显示错误，保留编辑状态 */
+  } finally {
+    saving.value = false
+  }
+}
 
 const missing = computed(() => {
   if (!props.clubId) return '请先选择社团'
@@ -145,6 +187,44 @@ onMounted(loadData)
 
 <template>
   <div class="kb-panel">
+    <el-dialog
+      :model-value="Boolean(editing)"
+      :title="'编辑：' + (editing?.title ?? '')"
+      @update:model-value="
+        (v: boolean) => {
+          if (!v && !saving) editing = undefined
+        }
+      "
+    >
+      <el-form label-position="top" :disabled="saving">
+        <el-form-item label="替换文件（沿用原可见级别）">
+          <input
+            v-if="editing"
+            :key="editing.id"
+            type="file"
+            :accept="KB_EXTENSIONS.join(',')"
+            @change="editFile = ($event.target as HTMLInputElement).files?.[0]"
+          />
+        </el-form-item>
+        <el-form-item label="可见级别">
+          <el-select v-model="editLevel" :disabled="Boolean(editFile)">
+            <el-option
+              v-for="[key, label] in visibilityOptions"
+              :key="key"
+              :value="key"
+              :label="label"
+            />
+          </el-select>
+        </el-form-item>
+        <el-button
+          type="primary"
+          :loading="saving"
+          :disabled="!editFile && editLevel === editing?.visibility"
+          @click="saveEdit"
+          >保存</el-button
+        >
+      </el-form>
+    </el-dialog>
     <section class="kb-panel__upload">
       <h3 class="app-section-title">上传文档</h3>
       <el-alert
@@ -218,8 +298,9 @@ onMounted(loadData)
           <el-table-column label="上传时间" width="160">
             <template #default="{ row }">{{ formatDateTime(row.uploadedAt) }}</template>
           </el-table-column>
-          <el-table-column label="操作" width="90">
+          <el-table-column label="操作" width="145">
             <template #default="{ row }">
+              <el-button link type="primary" @click="edit(row)">编辑</el-button>
               <el-button
                 link
                 type="danger"

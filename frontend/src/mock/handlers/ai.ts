@@ -197,10 +197,31 @@ mockRoute('POST', '/api/kb/documents', async (ctx): Promise<KbDocument> => {
     uploadedBy: user.name,
     uploadedAt: new Date().toISOString()
   }
+  const replaceId = form.get('replaceId')
+  if (replaceId) {
+    const index = mockDb.kbDocuments.findIndex((d) => d.clubId === clubId && d.id === replaceId)
+    if (index < 0) throw new MockError(1404, '文档不存在')
+    document.visibility = mockDb.kbDocuments[index].visibility
+    mockDb.kbDocuments.splice(index, 1)
+    mockDb.kbDocumentText.delete(String(replaceId))
+  }
   mockDb.kbDocuments.unshift(document)
   if (content) mockDb.kbDocumentText.set(document.id, content)
   record(user, 'kb_upload', 'ok', { clubId, refDocIds: [document.id] })
   return document
+})
+
+mockRoute('PUT', '/api/kb/documents/:id/visibility', (ctx) => {
+  requireAuth(ctx)
+  const doc = mockDb.kbDocuments.find((d) => d.id === ctx.pathParams.id)
+  if (!doc) throw new MockError(1404, '文档不存在')
+  const user = requireManager(ctx, doc.clubId, 'kb_upload')
+  const form: unknown = ctx.data
+  const visibility = form instanceof FormData ? String(form.get('visibility')) : ''
+  if (!Object.hasOwn(LEVELS, visibility)) throw new MockError(1003, '可见级别不合法')
+  doc.visibility = visibility as KbVisibility
+  record(user, 'kb_upload', 'ok', { clubId: doc.clubId, refDocIds: [doc.id] })
+  return doc
 })
 
 mockRoute('GET', '/api/kb/documents', (ctx) => {
@@ -342,12 +363,16 @@ function takeQuota(user: MockUser, action: AiAuditAction, extra: Partial<AiAudit
 }
 
 function reserveModelCall(plan: ChatPlan): void {
-  takeQuota(plan.user, 'chat', {clubId: plan.clubId || null, conversationId: plan.existing?.id ?? null, questionLength: plan.question.length})
+  takeQuota(plan.user, 'chat', {
+    clubId: plan.clubId || null,
+    conversationId: plan.existing?.id ?? null,
+    questionLength: plan.question.length
+  })
 }
 
 export function reserveDiscoveryCall(user: MockUser, questionLength: number): void {
-  takeQuota(user, 'search', {questionLength})
-  record(user, 'search', 'ok', {questionLength})
+  takeQuota(user, 'search', { questionLength })
+  record(user, 'search', 'ok', { questionLength })
 }
 
 /** 保存一问一答并记审计；流式只在正常结束时调用 */

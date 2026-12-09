@@ -580,3 +580,27 @@ def test_other_users_including_admin_get_http_200_code_1404_for_conversation(
     auth = headers(tokens["student"])
     assert data(client.delete(f"/api/ai/conversations/{mine}", headers=auth)) is None
     assert count(sessions, AiConversation) == 0 and count(sessions, AiMessage) == 0
+
+
+def test_replace_and_restrict_document(client, tokens):
+    old = data(upload(client, tokens["owner"], b"original"))
+    url = "/api/kb/documents/" + old["id"] + "/visibility"
+
+    def content(ident, role):
+        return client.get("/api/ai/documents/" + ident + "/content", headers=headers(tokens[role]))
+
+    expect(
+        client.put(url, headers=headers(tokens["student"]), data={"visibility": "manager"}),
+        403,
+        403,
+    )
+    data(client.put(url, headers=headers(tokens["owner"]), data={"visibility": "manager"}))
+    expect(content(old["id"], "student"), 200, 1404)
+    expect(upload(client, tokens["owner"], b"", replaceId=old["id"]), 200, 1003)
+    assert data(content(old["id"], "owner"))["content"] == "original"
+    new = data(upload(client, tokens["owner"], b"revised", replaceId=old["id"]))
+    assert new["id"] != old["id"] and new["visibility"] == "manager"
+    expect(content(old["id"], "owner"), 200, 1404)
+    expect(content(new["id"], "student"), 200, 1404)
+    assert data(content(new["id"], "owner"))["content"] == "revised"
+    expect(upload(client, tokens["owner"], b"stale", replaceId=old["id"]), 200, 1404)

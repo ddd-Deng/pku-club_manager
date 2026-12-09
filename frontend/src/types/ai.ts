@@ -27,6 +27,7 @@ export interface KbDocumentQuery extends PageQuery {
 
 /** 上传知识库文档（以 multipart/form-data 提交） */
 export interface KbUploadPayload {
+  replaceId?: string
   file: File
   visibility: KbVisibility
   /** admin 必填；社长省略时取本人管理的社团 */
