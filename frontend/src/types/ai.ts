@@ -18,6 +18,7 @@ export interface KbDocument {
 
 /** 从知识库文档中提取的纯文本 */
 export interface KbDocumentContent {
+  highlight?: { start: number; end: number }
   content: string
 }
 
@@ -27,6 +28,7 @@ export interface KbDocumentQuery extends PageQuery {
 
 /** 上传知识库文档（以 multipart/form-data 提交） */
 export interface KbUploadPayload {
+  replaceId?: string
   file: File
   visibility: KbVisibility
   /** admin 必填；社长省略时取本人管理的社团 */
@@ -61,6 +63,7 @@ export interface AiReference {
   id: string
   /** 仅 type 为 document 时存在，与 id 相同（保留的旧字段） */
   docId?: string
+  chunkIndex?: number
   title: string
   /** 社团、活动、公告、招新所属的社团 id，用于跳转 */
   clubId?: string
@@ -155,4 +158,11 @@ export interface AiAuditQuery extends PageQuery {
   status?: AiAuditStatus
   from?: string
   to?: string
+}
+
+export interface AiQuota {
+  limit: number
+  used: number
+  remaining: number
+  resetsAt: string
 }

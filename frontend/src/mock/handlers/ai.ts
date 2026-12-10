@@ -197,10 +197,31 @@ mockRoute('POST', '/api/kb/documents', async (ctx): Promise<KbDocument> => {
     uploadedBy: user.name,
     uploadedAt: new Date().toISOString()
   }
+  const replaceId = form.get('replaceId')
+  if (replaceId) {
+    const index = mockDb.kbDocuments.findIndex((d) => d.clubId === clubId && d.id === replaceId)
+    if (index < 0) throw new MockError(1404, '文档不存在')
+    document.visibility = mockDb.kbDocuments[index].visibility
+    mockDb.kbDocuments.splice(index, 1)
+    mockDb.kbDocumentText.delete(String(replaceId))
+  }
   mockDb.kbDocuments.unshift(document)
   if (content) mockDb.kbDocumentText.set(document.id, content)
   record(user, 'kb_upload', 'ok', { clubId, refDocIds: [document.id] })
   return document
+})
+
+mockRoute('PUT', '/api/kb/documents/:id/visibility', (ctx) => {
+  requireAuth(ctx)
+  const doc = mockDb.kbDocuments.find((d) => d.id === ctx.pathParams.id)
+  if (!doc) throw new MockError(1404, '文档不存在')
+  const user = requireManager(ctx, doc.clubId, 'kb_upload')
+  const form: unknown = ctx.data
+  const visibility = form instanceof FormData ? String(form.get('visibility')) : ''
+  if (!Object.hasOwn(LEVELS, visibility)) throw new MockError(1003, '可见级别不合法')
+  doc.visibility = visibility as KbVisibility
+  record(user, 'kb_upload', 'ok', { clubId: doc.clubId, refDocIds: [doc.id] })
+  return doc
 })
 
 mockRoute('GET', '/api/kb/documents', (ctx) => {
@@ -311,6 +332,7 @@ function planChat(ctx: MockContext): ChatPlan {
             type: 'document',
             id: item.id,
             docId: item.id,
+            chunkIndex: 0,
             title: item.title
           })),
           ...platformReferences(question, clubId)
@@ -330,20 +352,28 @@ function recordFailure(plan: ChatPlan): void {
 }
 
 /** Mock 的同步和流式问答共用同一个账号额度，在开始生成时计数。 */
-function reserveModelCall(plan: ChatPlan): void {
-  const previous = mockDb.aiDailyModelUsage.get(plan.user.id)
+function takeQuota(user: MockUser, action: AiAuditAction, extra: Partial<AiAuditLog>): void {
+  const previous = mockDb.aiDailyModelUsage.get(user.id)
   const day = beijingDay.format(Date.now())
   const count = previous?.day === day ? previous.count : 0
   if (count >= DAILY_MODEL_LIMIT) {
-    record(plan.user, 'chat', 'denied', {
-      clubId: plan.clubId || null,
-      conversationId: plan.existing?.id ?? null,
-      questionLength: plan.question.length,
-      errorCode: 429
-    })
+    record(user, action, 'denied', { ...extra, errorCode: 429 })
     throw new MockError(429, AI_DAILY_CHAT_LIMIT_MESSAGE)
   }
-  mockDb.aiDailyModelUsage.set(plan.user.id, { day, count: count + 1 })
+  mockDb.aiDailyModelUsage.set(user.id, { day, count: count + 1 })
+}
+
+function reserveModelCall(plan: ChatPlan): void {
+  takeQuota(plan.user, 'chat', {
+    clubId: plan.clubId || null,
+    conversationId: plan.existing?.id ?? null,
+    questionLength: plan.question.length
+  })
+}
+
+export function reserveDiscoveryCall(user: MockUser, questionLength: number): void {
+  takeQuota(user, 'search', { questionLength })
+  record(user, 'search', 'ok', { questionLength })
 }
 
 /** 保存一问一答并记审计；流式只在正常结束时调用 */
@@ -473,7 +503,13 @@ mockRoute('GET', '/api/ai/documents/:id/content', (ctx): KbDocumentContent => {
   if (!retrievable(user, '').some((document) => document.id === id)) {
     throw new MockError(1404, '文档不存在')
   }
-  return { content: mockDb.kbDocumentText.get(id) ?? '' }
+  const content = mockDb.kbDocumentText.get(id) ?? ''
+  return {
+    content,
+    ...(Number(ctx.params.chunkIndex) === 0 && content
+      ? { highlight: { start: 0, end: Math.min(500, content.length) } }
+      : {})
+  }
 })
 
 mockRoute('GET', '/api/ai/conversations', (ctx) => {
@@ -516,4 +552,19 @@ mockRoute('GET', '/api/admin/ai/audit-logs', (ctx) => {
       (!to || Date.parse(item.createdAt) <= Date.parse(to))
   )
   return paginate(list, ctx.params.page, ctx.params.pageSize ?? 10)
+})
+
+mockRoute('GET', '/api/ai/quota', (ctx) => {
+  const user = requireAuth(ctx)
+  const entry = mockDb.aiDailyModelUsage.get(user.id)
+  const used = entry?.day === beijingDay.format(Date.now()) ? entry.count : 0
+  const local = new Date(Date.now() + 8 * 3600000)
+  local.setUTCHours(24, 0, 0, 0)
+  const resetsAt = new Date(local.getTime() - 8 * 3600000).toISOString()
+  return {
+    limit: DAILY_MODEL_LIMIT,
+    used,
+    remaining: Math.max(0, DAILY_MODEL_LIMIT - used),
+    resetsAt
+  }
 })

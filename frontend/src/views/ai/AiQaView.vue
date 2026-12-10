@@ -1,11 +1,14 @@
 <script setup lang="ts">
+import AiQuotaBalance from '@/components/ai/AiQuotaBalance.vue'
 import { ElMessage } from 'element-plus'
-import { ref, watch } from 'vue'
+import { onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { getActivityDetail } from '@/api/activity'
 import { getClubDetail } from '@/api/club'
 import { ApiError } from '@/api/request'
+import AiClubRecommendations from '@/components/ai/AiClubRecommendations.vue'
+import AiActivitySearch from '@/components/ai/AiActivitySearch.vue'
 import AiChatPanel from '@/components/ai/AiChatPanel.vue'
 import AiDocumentSearch from '@/components/ai/AiDocumentSearch.vue'
 import StateBlock from '@/components/StateBlock.vue'
@@ -20,6 +23,21 @@ const user = useUserStore()
 const chat = useAiChatStore()
 const activeTab = ref('chat')
 const sourceLoading = ref(false)
+const sessionChanged = ref(false)
+function checkDiscoverySession() {
+  sessionChanged.value = user.token !== getToken()
+}
+onMounted(() => window.addEventListener('storage', checkDiscoverySession))
+onBeforeUnmount(() => window.removeEventListener('storage', checkDiscoverySession))
+watch(() => user.token, checkDiscoverySession, { immediate: true })
+
+watch(
+  () => route.query.tab,
+  (tab) => {
+    if (tab === 'activities' || tab === 'recommend') activeTab.value = tab
+  },
+  { immediate: true }
+)
 
 watch(
   () => [route.name, route.query.sourceType, route.query.sourceId] as const,
@@ -92,7 +110,13 @@ watch(
   <div class="app-container">
     <el-card class="ai-view" shadow="never">
       <h2 class="app-section-title">AI 知识库问答</h2>
-      <StateBlock v-if="sourceLoading" loading />
+      <AiQuotaBalance />
+      <el-alert
+        v-if="sessionChanged"
+        title="登录状态已在其他页面更改，请刷新后继续。"
+        :closable="false"
+      />
+      <StateBlock v-else-if="sourceLoading" loading />
       <el-tabs v-else v-model="activeTab">
         <el-tab-pane name="chat" label="问答">
           <div class="ai-view__panel">
@@ -102,6 +126,12 @@ watch(
         <el-tab-pane name="documents" label="文档检索" lazy>
           <AiDocumentSearch @attached="activeTab = 'chat'" />
         </el-tab-pane>
+        <el-tab-pane name="activities" label="AI 找活动" lazy
+          ><AiActivitySearch :key="user.token"
+        /></el-tab-pane>
+        <el-tab-pane name="recommend" label="帮我选社团" lazy
+          ><AiClubRecommendations :key="user.token"
+        /></el-tab-pane>
       </el-tabs>
     </el-card>
   </div>

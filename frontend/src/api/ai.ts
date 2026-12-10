@@ -1,3 +1,4 @@
+import type { AiQuota } from '@/types'
 import type {
   AiChatPayload,
   AiChatResult,
@@ -110,10 +111,11 @@ export function searchDocuments(query: AiSearchQuery): Promise<KbDocument[]> {
 }
 
 /** 查看已提取的知识库正文，由预览弹窗显示错误 */
-export function getDocumentContent(id: string): Promise<KbDocumentContent> {
+export function getDocumentContent(id: string, chunkIndex?: number): Promise<KbDocumentContent> {
   return request<KbDocumentContent>({
     method: 'GET',
     url: `/api/ai/documents/${id}/content`,
+    params: { chunkIndex },
     silent: true
   })
 }
@@ -135,4 +137,12 @@ export function getConversation(id: string): Promise<AiConversationDetail> {
 /** 删除对话 */
 export function deleteConversation(id: string): Promise<null> {
   return request<null>({ method: 'DELETE', url: `/api/ai/conversations/${id}` })
+}
+
+export function getAiQuota() {
+  return request<AiQuota>({
+    method: 'GET',
+    url: '/api/ai/quota',
+    silent: true
+  })
 }

@@ -2,7 +2,7 @@ name: Test and publish website
 
 on:
   push:
-    branches: [main]
+    branches: [main, "feature/ai-*"]
   workflow_dispatch:
 
 permissions:
@@ -10,7 +10,6 @@ permissions:
 
 jobs:
   test:
-    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     services:
@@ -41,6 +40,9 @@ jobs:
           npm ci --registry=https://registry.npmjs.org --replace-registry-host=always
           npm run lint
           npm run test:admin-mock
+          npm run test:ai-mock
+          npm run test:ai-stream
+          npm run test:ai-ui
           npm run build
       - uses: actions/setup-python@v5
         with:
@@ -55,6 +57,7 @@ jobs:
           ruff check ../scripts/server_web.py ../scripts/deploy_website.py
           python -m pytest -q
       - name: Package tested code, assets and Linux dependencies
+        if: github.ref == 'refs/heads/main'
         run: |
           stage="$RUNNER_TEMP/website"
           mkdir -p "$stage/frontend" "$stage/wheels"
@@ -64,11 +67,13 @@ jobs:
           python -m pip wheel -c backend/requirements.lock.txt -w "$stage/wheels" ./backend
           tar -czf website.tar.gz -C "$stage" backend frontend wheels
       - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/main'
         with:
           name: website
           path: website.tar.gz
           retention-days: 2
   publish:
+    if: github.ref == 'refs/heads/main'
     needs: test
     runs-on: ubuntu-24.04
     timeout-minutes: 10

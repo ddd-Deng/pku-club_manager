@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from starlette.concurrency import run_in_threadpool
 
 from app import audit
-from app.ai_quota import QuotaExceeded, consume_daily_quota
+from app.ai_quota import QuotaExceeded, consume_daily_quota, daily_balance
 from app.common import BusinessError, fail, ok, page_result, utcnow
 from app.documents import join_text_chunks
 from app.llm_client import ChatModel, LLMError, is_truncated
@@ -291,10 +291,18 @@ def finish_chat(plan: ChatPlan, content: str | None, usage: dict) -> dict:
         numbered += [(source.type, source.id, source.title, source.club_id) for source in sources]
         # 解析不到有效编号时退回显示全部来源
         shown = {numbered[number - 1][:2] for number in cited} or {item[:2] for item in numbered}
+        anchors = {}
+        for number in cited:
+            if number <= len(chunks):
+                chunk = chunks[number - 1]
+                if chunk.chunk_index is not None:
+                    anchors.setdefault(chunk.document_id, chunk.chunk_index)
         # 入库保留全部送入过模型的来源供历史权限校验；对外只返回被引用的部分
         for kind, ident, title, owner in dict.fromkeys(numbered):
             ref = {"type": kind, "title": title, "cited": (kind, ident) in shown}
             ref |= {"docId": ident} if kind == "document" else {"id": ident, "clubId": owner}
+            if kind == "document" and ident in anchors:
+                ref["chunkIndex"] = anchors[ident]
             seen.append(ref)
         references = public_references(seen)
 
@@ -543,11 +551,23 @@ def search_knowledge(
     return ok([kb_document_data(db, item) for item in found])
 
 
+@router.get("/quota")
+def quota(request: Request, response: Response, db: Db, user: CurrentUser):
+    response.headers["Cache-Control"] = "private, no-store"
+    return ok(daily_balance(db, user.id, request.app.state.settings.llm_user_daily_limit, utcnow()))
+
+
 @router.get("/documents/{document_id}/content")
-def document_content(document_id: str, response: Response, db: Db, user: CurrentUser):
+def document_content(
+    document_id: str,
+    response: Response,
+    db: Db,
+    user: CurrentUser,
+    chunkIndex: int | None = Query(None, ge=0),
+):
     scope = allowed_scope(db, user)
-    chunks = db.scalars(
-        select(KbChunk.content)
+    chunks = db.execute(
+        select(KbChunk.content, KbChunk.chunk_index)
         .select_from(KbDocument)
         .outerjoin(KbChunk, and_(KbChunk.document_id == KbDocument.id, chunk_filter(scope)))
         .where(KbDocument.id == document_id, document_filter(scope))
@@ -556,7 +576,20 @@ def document_content(document_id: str, response: Response, db: Db, user: Current
     if not chunks:
         fail(1404, "文档不存在")
     response.headers["Cache-Control"] = "private, no-store"
-    return ok({"content": join_text_chunks([chunk for chunk in chunks if chunk is not None])})
+    texts = [row.content for row in chunks if row.content is not None]
+    result = {"content": join_text_chunks(texts)}
+    if chunkIndex is not None:
+        for i, row in enumerate(chunks):
+            if row.chunk_index == chunkIndex:
+                # JS 字符串切片按 UTF-16 索引；从片段序号定位，重复文本也能准确命中。
+                prefix = join_text_chunks(texts[: i + 1])
+                end = len(prefix.encode("utf-16-le")) // 2
+                result["highlight"] = {
+                    "start": end - len(row.content.encode("utf-16-le")) // 2,
+                    "end": end,
+                }
+                break
+    return ok(result)
 
 
 @router.get("/conversations")

@@ -224,7 +224,13 @@ def public_references(stored: list[dict]) -> list[dict]:
         kind = ref.get("type", "document")
         if kind == "document":
             result.append(
-                {"type": kind, "id": ref["docId"], "docId": ref["docId"], "title": ref["title"]}
+                {
+                    "type": kind,
+                    "id": ref["docId"],
+                    "docId": ref["docId"],
+                    "title": ref["title"],
+                    **({"chunkIndex": ref["chunkIndex"]} if "chunkIndex" in ref else {}),
+                }
             )
             continue
         item = {"type": kind, "id": ref["id"], "title": ref["title"]}

@@ -67,6 +67,7 @@ onMounted(loadData)
       >
         <section class="home-section">
           <h2 class="app-section-title">社团推荐</h2>
+          <router-link :to="{name:'ai-qa',query:{tab:'recommend'}}">按我的兴趣选社团</router-link>
           <div class="home-section__clubs">
             <ClubCard v-for="club in clubs" :key="club.id" :club="club" />
           </div>

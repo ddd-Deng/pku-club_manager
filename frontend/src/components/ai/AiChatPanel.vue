@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AiQuotaBalance from '@/components/ai/AiQuotaBalance.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 
@@ -22,7 +23,7 @@ const user = useUserStore()
 const router = useRouter()
 const showHistory = ref(false)
 const scroller = ref<HTMLElement>()
-const preview = ref<Pick<AiReference, 'id' | 'title'>>()
+const preview = ref<Pick<AiReference, 'id' | 'title' | 'chunkIndex'>>()
 
 const canSend = computed(
   () => Boolean(chat.draft.trim()) && !chat.sending && !chat.messagesLoading && !chat.messagesError
@@ -45,7 +46,11 @@ const progressText = computed(() => {
 function openReference(reference: AiReference): void {
   if (reference.type === 'document') {
     if (user.token && user.token === getToken()) {
-      preview.value = { id: reference.docId ?? reference.id, title: reference.title }
+      preview.value = {
+        id: reference.docId ?? reference.id,
+        title: reference.title,
+        chunkIndex: reference.chunkIndex
+      }
     }
     return
   }
@@ -209,6 +214,7 @@ onBeforeUnmount(() => window.removeEventListener('storage', handleStorageChange)
         </el-button>
       </div>
 
+      <AiQuotaBalance v-if="props.compact" />
       <div class="ai-panel__composer">
         <el-input
           v-model="chat.draft"

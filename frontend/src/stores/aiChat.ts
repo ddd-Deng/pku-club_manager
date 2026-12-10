@@ -1,4 +1,5 @@
 import { defineStore } from 'pinia'
+import { refreshAiQuota } from '@/composables/aiQuota'
 import { computed, ref, watch } from 'vue'
 
 import * as aiApi from '@/api/ai'
@@ -205,6 +206,7 @@ export const useAiChatStore = defineStore('aiChat', () => {
     } catch (error) {
       if (current === session && checkSession()) sendError.value = aiApi.chatErrorMessage(error)
     } finally {
+      refreshAiQuota()
       if (current === session) {
         sending.value = false
         pendingQuestion.value = ''

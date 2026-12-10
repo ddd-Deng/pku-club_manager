@@ -10,10 +10,10 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, timezone
 from typing import Literal
 
-from sqlalchemy import ColumnElement, and_, select
+from sqlalchemy import ColumnElement, and_, func, or_, select
 from sqlalchemy.orm import Session
 
-from app.common import plain_text
+from app.common import fail, iso, plain_text
 from app.models import Activity, Club, Notice, Recruitment
 from app.serializers import club_data, registration_count
 from app.site_guide import GUIDE_CHARS, SECTION_IDS, match
@@ -84,6 +84,113 @@ class Source:
 def public_activity_filter() -> ColumnElement[bool]:
     """匿名可见的活动：已发布或已结束，且未删除。"""
     return and_(live_activity(), Activity.status.in_(PUBLIC_STATUSES))
+
+
+def discover_activities(db: Session, keyword, category, activity_type, start, end, page, page_size):
+    query = (
+        select(Activity, Club.name)
+        .join(Club, Club.id == Activity.club_id)
+        .where(public_activity_filter())
+    )
+    if keyword:
+        query = query.where(
+            or_(
+                Activity.title.contains(keyword, autoescape=True),
+                Activity.description.contains(keyword, autoescape=True),
+                Club.name.contains(keyword, autoescape=True),
+            )
+        )
+    if category:
+        query = query.where(Club.category == category)
+    if activity_type:
+        query = query.where(Activity.type == activity_type)
+    if start:
+        query = query.where(
+            Activity.start_time
+            >= start.replace(tzinfo=BEIJING).astimezone(UTC).replace(tzinfo=None)
+        )
+    if end:
+        query = query.where(
+            Activity.start_time < end.replace(tzinfo=BEIJING).astimezone(UTC).replace(tzinfo=None)
+        )
+    total = db.scalar(select(func.count()).select_from(query.subquery()))
+    rows = db.execute(
+        query.order_by(Activity.start_time, Activity.id)
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    )
+    return {
+        "list": [
+            {
+                "id": item.id,
+                "title": item.title,
+                "clubName": name,
+                "location": item.location,
+                "startTime": iso(item.start_time),
+                "endTime": iso(item.end_time),
+            }
+            for item, name in rows
+        ],
+        "total": total,
+        "page": page,
+        "pageSize": page_size,
+    }
+
+
+def recommend_public_clubs(
+    db: Session, interests: list[str], avoid: list[str], upcoming: bool, now: datetime
+):
+    """按匹配到的不同兴趣数排序。理由只摘录公开字段，近期定义为未来 30 天。"""
+    events = db.scalars(
+        select(Activity)
+        .where(upcoming_activity_filter(now), Activity.start_time < now + timedelta(days=30))
+        .order_by(Activity.start_time, Activity.id)
+    )
+    by_club = {}
+    for event in events:
+        by_club.setdefault(event.club_id, []).append(event)
+    ranked = []
+    for club in db.scalars(select(Club).order_by(Club.id)):
+        activities = by_club.get(club.id, [])
+        if upcoming and not activities:
+            continue
+        fields = [
+            ("名称", club.name),
+            ("标签", "、".join(club.tags)),
+            ("分类", club.category),
+            ("简介", plain_text(club.description)),
+            ("介绍", plain_text(club.introduction)),
+        ]
+        fields.extend(("近期活动", event.title) for event in activities)
+        if any(term.casefold() in value.casefold() for term in avoid for _, value in fields):
+            continue
+        reasons = []
+        for term in dict.fromkeys(interests):
+            for label, value in fields:
+                pos = value.lower().find(term.lower())
+                if pos >= 0:
+                    excerpt = value[max(0, pos - 24) : pos + len(term) + 48]
+                    reasons.append({"interest": term, "field": label, "quote": excerpt})
+                    break
+        if not reasons and (interests or not upcoming):
+            continue
+        event = activities[0] if activities else None
+        ranked.append(
+            {
+                "id": club.id,
+                "name": club.name,
+                "reasons": reasons,
+                "activity": {
+                    "id": event.id,
+                    "title": event.title,
+                    "startTime": iso(event.start_time),
+                }
+                if event
+                else None,
+            }
+        )
+    ranked.sort(key=lambda row: -len(row["reasons"]))
+    return ranked[:3]
 
 
 def beijing(value: datetime) -> str:
@@ -311,3 +418,50 @@ def visible_refs(db: Session, refs: Iterable[dict]) -> set[tuple[str, str]]:
             ),
         )
     return alive
+
+
+def compare_public_clubs(
+    db: Session, club_ids: list[str], days: int, fields: list[str], now: datetime
+):
+    """按用户选中顺序返回公开依据，不将社团资料或用户历史送入模型。"""
+    clubs = {c.id: c for c in db.scalars(select(Club).where(Club.id.in_(club_ids)))}
+    rows = []
+    for ident in club_ids:
+        club = clubs.get(ident)
+        if club is None:
+            fail(1404, "所选社团已不存在，请重新选择")
+        row = {"id": ident, "name": club.name}
+        if "profile" in fields:
+            row["profile"] = plain_text(club.description)
+        if "activities" in fields:
+            query = select(Activity).where(
+                Activity.club_id == ident,
+                upcoming_activity_filter(now),
+                Activity.start_time < now + timedelta(days=days),
+            )
+            row["activityCount"] = db.scalar(select(func.count()).select_from(query.subquery()))
+            row["activities"] = [
+                {"id": a.id, "title": a.title, "startTime": iso(a.start_time)}
+                for a in db.scalars(query.order_by(Activity.start_time, Activity.id).limit(3))
+            ]
+        if "recruitment" in fields:
+            post = db.scalar(
+                select(Recruitment)
+                .where(
+                    Recruitment.club_id == ident,
+                    Recruitment.deadline >= now.replace(tzinfo=UTC).astimezone(BEIJING).date(),
+                )
+                .order_by(Recruitment.created_at.desc(), Recruitment.id)
+                .limit(1)
+            )
+            row["recruitment"] = (
+                {
+                    "title": post.title,
+                    "content": plain_text(post.content),
+                    "deadline": post.deadline.isoformat(),
+                }
+                if post
+                else None
+            )
+        rows.append(row)
+    return rows

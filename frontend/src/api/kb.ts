@@ -1,4 +1,4 @@
-import type { KbDocument, KbDocumentQuery, KbUploadPayload } from '@/types/ai'
+import type { KbDocument, KbDocumentQuery, KbUploadPayload, KbVisibility } from '@/types/ai'
 import type { PageResult } from '@/types/common'
 
 import { request } from './request'
@@ -10,6 +10,7 @@ const UPLOAD_TIMEOUT_MS = 60000
 export function uploadDocument(payload: KbUploadPayload): Promise<KbDocument> {
   const form = new FormData()
   form.append('file', payload.file)
+  if (payload.replaceId) form.append('replaceId', payload.replaceId)
   form.append('visibility', payload.visibility)
   if (payload.clubId) {
     form.append('clubId', payload.clubId)
@@ -34,4 +35,17 @@ export function getDocuments(query: KbDocumentQuery = {}): Promise<PageResult<Kb
 /** 删除知识库文档（社长 / 管理员） */
 export function deleteDocument(id: string): Promise<null> {
   return request<null>({ method: 'DELETE', url: `/api/kb/documents/${id}` })
+}
+
+export function changeDocumentVisibility(
+  id: string,
+  visibility: KbVisibility
+): Promise<KbDocument> {
+  const form = new FormData()
+  form.append('visibility', visibility)
+  return request({
+    method: 'PUT',
+    url: '/api/kb/documents/' + encodeURIComponent(id) + '/visibility',
+    data: form
+  })
 }

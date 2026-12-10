@@ -274,3 +274,56 @@ test('first appointment promotes existing members, detects stale owners and self
     call('POST', '/api/auth/login', '', { account: '2024001', password: 'self-password' }).token
   )
 })
+
+test('activity AI preserves refinement filters and manual paging costs no additional model call', () => {
+  const { call, login, mockDb } = setup()
+  const token = login('2024001')
+  const path = '/api/ai/activity-search/'
+  assert.throws(() => call('POST', path + 'interpret', '', { question: '周末' }), { code: 401 })
+  const first = call('POST', path + 'interpret', token, { question: '这周末有什么体育活动' })
+  const next = call('POST', path + 'interpret', token, {
+    question: '只看比赛',
+    filters: first.filters
+  })
+  assert.equal(next.filters.category, '体育竞技')
+  assert.equal(next.filters.start, first.filters.start)
+  assert.equal(next.filters.activityType, '比赛')
+  const results = call('POST', path + 'results', token, { filters: {} })
+  assert.equal(results.pageSize, 10)
+  assert.ok(results.list.every((row) => ['published', 'finished'].includes(row.status)))
+  assert.equal([...mockDb.aiDailyModelUsage.values()][0].count, 2)
+})
+
+test('club finder shows evidence for real clubs and uses the same account quota', () => {
+  const { call, login, mockDb } = setup()
+  const token = login('2024001')
+  const answer = call('POST', '/api/ai/club-recommendations', token, { question: '摄影，零基础' })
+  assert.ok(answer.clubs.length > 0 && answer.clubs.length <= 3)
+  for (const club of answer.clubs) {
+    assert.ok(mockDb.clubs.some((c) => c.id === club.id))
+    assert.ok(club.reasons.some((r) => r.quote.includes('摄影')))
+  }
+  assert.ok(answer.preferences.questions.includes('是否适合零基础'))
+  call('POST', '/api/ai/activity-search/interpret', token, { question: '本周末' })
+  assert.equal([...mockDb.aiDailyModelUsage.values()][0].count, 2)
+})
+
+test('comparison restricts evidence to selected clubs and shares the daily balance', () => {
+  const { call, login, mockDb } = setup()
+  const token = login('2024001'),
+    ids = mockDb.clubs.slice(0, 2).map((c) => c.id)
+  const quota = () => call('GET', '/api/ai/quota', token)
+  const day = quota()
+  const compared = call('POST', '/api/ai/club-comparison', token, {
+    question: '未来两周的活动',
+    clubIds: ids
+  })
+  assert.equal(compared.criteria.days, 14)
+  assert.deepEqual(
+    Array.from(compared.clubs, (c) => c.id),
+    Array.from(ids)
+  )
+  for (const c of compared.clubs) for (const a of c.activities) assert.equal(a.clubId, c.id)
+  assert.equal(quota().remaining, day.remaining - 1)
+  assert.equal(call('GET', '/api/ai/quota', login('admin')).remaining, day.limit)
+})

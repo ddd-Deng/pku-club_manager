@@ -71,6 +71,7 @@ class Chunk:
     title: str
     content: str
     score: float
+    chunk_index: int | None = None
 
 
 class Retriever(Protocol):
@@ -147,7 +148,7 @@ def title_chunks(
             .order_by(KbChunk.chunk_index)
             .limit(room)
         ).all()
-        chunks += [Chunk(*row[:4], score=float(row[4])) for row in rows]
+        chunks += [Chunk(*row[:4], score=float(row[4]), chunk_index=row[5]) for row in rows]
     return chunks
 
 
@@ -156,7 +157,14 @@ def _allowed_chunks(
 ) -> Select:
     """权限与软删除条件在 SQL 的 WHERE 中完成，无权内容不会读入应用。"""
     query = (
-        select(KbChunk.document_id, KbChunk.club_id, KbDocument.title, KbChunk.content, score)
+        select(
+            KbChunk.document_id,
+            KbChunk.club_id,
+            KbDocument.title,
+            KbChunk.content,
+            score,
+            KbChunk.chunk_index,
+        )
         .join(KbDocument, KbDocument.id == KbChunk.document_id)
         .where(chunk_filter(user_scope, club_id))
     )
@@ -193,8 +201,8 @@ def search(
             .order_by(KbDocument.created_at.desc(), KbChunk.document_id, KbChunk.chunk_index)
             .limit(top_k)
         ).all()
-        return [Chunk(*row[:4], score=0.0) for row in rows]
-    return [Chunk(*row[:4], score=float(row[4])) for row in rows]
+        return [Chunk(*row[:4], score=0.0, chunk_index=row[5]) for row in rows]
+    return [Chunk(*row[:4], score=float(row[4]), chunk_index=row[5]) for row in rows]
 
 
 def retrieve_document(
@@ -211,7 +219,9 @@ def retrieve_document(
     if ranked:
         return ranked
     rows = db.execute(
-        select(KbDocument.id, KbChunk.club_id, KbDocument.title, KbChunk.content)
+        select(
+            KbDocument.id, KbChunk.club_id, KbDocument.title, KbChunk.content, KbChunk.chunk_index
+        )
         .select_from(KbDocument)
         .outerjoin(
             KbChunk, and_(KbChunk.document_id == KbDocument.id, chunk_filter(user_scope, club_id))
@@ -224,7 +234,7 @@ def retrieve_document(
         fail(1404, "文档不存在或不可查看")
     if rows[0].content is None:
         fail(1003, "这份文档没有可用于问答的文字")
-    return [Chunk(*row, score=0.0) for row in rows]
+    return [Chunk(*row[:4], score=0.0, chunk_index=row[4]) for row in rows]
 
 
 def search_documents(
