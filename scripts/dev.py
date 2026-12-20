@@ -68,11 +68,17 @@ def belongs_to_project(kind, process, port):
         return name == "ssh.exe" and SERVER in command and target in command and "1021" in command
     if kind == "backend":
         # Store 版 Python 转发后进程名是 python3.12.exe、命令行走 WindowsApps 别名，
-        # 拿不到 venv 路径；以 uvicorn 启动目标和端口作为归属判定。
+        # 拿不到 venv 路径；但归属判定仍须锚定到本项目，否则会误认其他 checkout 的
+        # uvicorn 进程。要么命令行走本项目 .venv 路径，要么是 WindowsApps 别名。
+        anchored = (
+            (str(BACKEND).lower() + "\\") in command
+            or "\\windowsapps\\" in command
+        )
         return (
             name.lower().startswith("python")
             and "uvicorn app.main:app" in command
             and "8080" in command
+            and anchored
         )
     return (
         name == "node.exe"
