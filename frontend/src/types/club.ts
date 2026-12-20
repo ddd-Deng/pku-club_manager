@@ -8,6 +8,8 @@ export interface Club {
   category: string
   /** 头像，emoji 或图片 url */
   logo: string
+  /** 主页背景图（可选，图片 url 或 data url）；为空时使用分类色封面 */
+  cover?: string
   description: string
   memberCount: number
   foundedAt: string
@@ -73,9 +75,11 @@ export interface ClubMember {
 /** 编辑社团资料 */
 export interface UpdateClubPayload {
   name?: string
+  category?: string
   description?: string
   introduction?: string
   logo?: string
+  cover?: string
   tags?: string[]
 }
 

@@ -107,8 +107,14 @@ def run():
             for line in app_config.read_text().splitlines()
             if line.startswith("DATABASE_URL=")
         )
+        (ROOT / "uploads").mkdir(exist_ok=True)
         env = dict(os.environ)
-        env.update(DATABASE_URL=database_url, TOKEN_SECRET=token_file.read_text().strip())
+        env.update(
+            DATABASE_URL=database_url,
+            TOKEN_SECRET=token_file.read_text().strip(),
+            # 上传的图片放在 releases 之外，切换版本后仍可访问
+            UPLOAD_DIR=str(ROOT / "uploads"),
+        )
         env.update(load_llm_env())  # after the two above; only LLM_* names are accepted
         record = {"pid": os.getpid(), "started": identity(os.getpid()), "port": PORT}
         PID_FILE.write_text(json.dumps(record))

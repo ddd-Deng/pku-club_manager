@@ -19,6 +19,9 @@
   },
   "dependencies": {
     "@element-plus/icons-vue": "^2.3.1",
+    "@fontsource/smiley-sans": "^5.2.2",
+    "@iconify-icons/noto": "^2.0.2",
+    "@iconify/vue": "^5.0.6",
     "axios": "^1.7.7",
     "element-plus": "^2.8.8",
     "pinia": "^2.2.6",

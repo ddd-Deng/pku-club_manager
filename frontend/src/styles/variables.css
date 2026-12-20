@@ -1,49 +1,101 @@
 /**
- * 全局主题变量（与 UI 稿保持一致：蓝白、卡片、圆角）
+ * 全局主题变量（清新绿 · 青春校园）
  * 所有业务样式只允许引用这里的变量，禁止散落硬编码色值。
  */
 :root {
-  /* 品牌色 */
-  --app-color-primary: #2e7cf0;
-  --app-color-primary-light: #6aa6f8;
-  --app-color-primary-lighter: #a8cbfb;
-  --app-color-primary-dark: #1d5fd0;
-  --app-color-primary-bg: #ecf3fe;
+  color-scheme: light;
+
+  /* 品牌色：清新绿 */
+  --app-color-primary: #16b364;
+  --app-color-primary-light: #4dcd8b;
+  --app-color-primary-lighter: #93e4bc;
+  --app-color-primary-dark: #0e8a4b;
+  /* 深绿墨色：用于浅绿背景上的大标题、品牌字 */
+  --app-color-primary-deep: #0b3d24;
+  --app-color-primary-bg: #e8f8ef;
 
   /* 功能色 */
   --app-color-success: #22c07b;
   --app-color-warning: #f5a623;
   --app-color-danger: #f04d4f;
 
-  /* 中性色 */
-  --app-color-bg: #f5f7fa;
+  /* 中性色（带一点绿调，保持整体气质统一） */
+  --app-color-bg: #f3f8f4;
   --app-color-surface: #ffffff;
-  --app-color-text: #1f2d3d;
-  --app-color-text-secondary: #6b7a90;
-  --app-color-text-placeholder: #a3aebc;
-  --app-color-border: #e4e9f0;
+  --app-color-text: #1d2b23;
+  --app-color-text-secondary: #5c6f64;
+  --app-color-text-placeholder: #96a89e;
+  --app-color-border: #dde8e1;
+
+  /* 分类点缀色（社团分类 / 活动类型按此着色） */
+  --app-cat-art: #8b7cf6;
+  --app-cat-tech: #2e9ce8;
+  --app-cat-sport: #f76707;
+  --app-cat-volunteer: #f03e3e;
+
+  /* 品牌渐变：hero 用浅绿渐入页面底色，避免大色块压迫感 */
+  --app-gradient-primary: linear-gradient(135deg, #0e8a4b 0%, #16b364 55%, #4dcd8b 100%);
+  --app-gradient-hero: linear-gradient(180deg, #dcf3e6 0%, #f3f8f4 100%);
 
   /* 圆角 / 阴影 / 尺寸 */
   --app-radius-sm: 6px;
   --app-radius-md: 10px;
   --app-radius-lg: 16px;
-  --app-shadow-card: 0 2px 12px rgba(31, 45, 61, 0.06);
-  --app-shadow-card-hover: 0 6px 20px rgba(46, 124, 240, 0.16);
+  --app-shadow-card: 0 2px 12px rgba(29, 43, 35, 0.05);
+  --app-shadow-card-hover: 0 12px 30px rgba(22, 179, 100, 0.16);
+  --app-shadow-hero: 0 1px 0 rgba(29, 43, 35, 0.04);
   --app-navbar-height: 60px;
   --app-container-width: 1200px;
+
+  /* 字号阶梯 */
+  --app-font-hero: 40px;
+  --app-font-title: 20px;
+  --app-font-subtitle: 15px;
+
+  /* 展示字体：得意黑（Smiley Sans），仅用于标题 / 品牌字，斜体是其原生字形 */
+  --app-font-display: 'Smiley Sans', 'PingFang SC', 'Microsoft YaHei', sans-serif;
 
   /* 覆盖 Element Plus 主题：把 EP 主色系映射到品牌变量 */
   --el-color-primary: var(--app-color-primary);
   --el-color-primary-light-3: var(--app-color-primary-light);
   --el-color-primary-light-5: var(--app-color-primary-lighter);
-  --el-color-primary-light-7: #d4e5fd;
-  --el-color-primary-light-8: #e3eefe;
+  --el-color-primary-light-7: #c9f2dd;
+  --el-color-primary-light-8: #def8ea;
   --el-color-primary-light-9: var(--app-color-primary-bg);
   --el-color-primary-dark-2: var(--app-color-primary-dark);
   --el-color-success: var(--app-color-success);
   --el-color-warning: var(--app-color-warning);
   --el-color-danger: var(--app-color-danger);
   --el-border-radius-base: var(--app-radius-sm);
+  --el-text-color-primary: var(--app-color-text);
+  --el-text-color-regular: var(--app-color-text-secondary);
+  --el-bg-color-page: var(--app-color-bg);
+}
+
+/* 深色模式：Element Plus 组件色由官方 dark css 变量接管，这里覆盖业务 token 并保持品牌绿 */
+html.dark {
+  color-scheme: dark;
+
+  --app-color-bg: #0e1310;
+  --app-color-surface: #182019;
+  --app-color-text: #e8f0ea;
+  --app-color-text-secondary: #9db3a5;
+  --app-color-text-placeholder: #617367;
+  --app-color-border: #263329;
+  --app-color-primary-bg: rgba(22, 179, 100, 0.16);
+  --app-color-primary-deep: #a9e6c6;
+  --app-gradient-hero: linear-gradient(180deg, #10281b 0%, #0e1310 100%);
+  --app-shadow-card: 0 2px 12px rgba(0, 0, 0, 0.5);
+  --app-shadow-card-hover: 0 12px 30px rgba(0, 0, 0, 0.6);
+  --app-shadow-hero: none;
+
+  --el-color-primary: var(--app-color-primary);
+  --el-color-primary-light-3: #3fbf82;
+  --el-color-primary-light-5: #63cc97;
+  --el-color-primary-light-7: #1c3a2a;
+  --el-color-primary-light-8: #163021;
+  --el-color-primary-light-9: #12261a;
+  --el-color-primary-dark-2: #4dcd8b;
   --el-text-color-primary: var(--app-color-text);
   --el-text-color-regular: var(--app-color-text-secondary);
   --el-bg-color-page: var(--app-color-bg);

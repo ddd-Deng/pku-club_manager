@@ -77,7 +77,12 @@ onMounted(loadClubs)
       @retry="loadClubs"
     >
       <div class="plaza-view__grid">
-        <ClubCard v-for="club in result?.list ?? []" :key="club.id" :club="club" />
+        <ClubCard
+          v-for="(club, index) in result?.list ?? []"
+          :key="club.id"
+          :club="club"
+          :index="index"
+        />
       </div>
 
       <el-pagination

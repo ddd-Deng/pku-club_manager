@@ -1,18 +1,23 @@
 <script setup lang="ts">
 import { Bell, Search } from '@element-plus/icons-vue'
+import { Icon } from '@iconify/vue'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { getUnreadCount } from '@/api/notification'
 import AiFloatingWidget from '@/components/ai/AiFloatingWidget.vue'
+import { ICONS } from '@/icons'
 import { useUserStore } from '@/stores/user'
 import { ROLE_LABELS } from '@/utils/constants'
+import { getStoredTheme, toggleTheme, type ThemeMode } from '@/utils/theme'
 
 const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
 
 const unreadCount = ref(0)
+const searchKeyword = ref('')
+const themeMode = ref<ThemeMode>(getStoredTheme())
 
 const navItems = [
   { path: '/', label: '首页' },
@@ -36,12 +41,17 @@ async function refreshUnread(): Promise<void> {
   }
 }
 
-function goSearch(): void {
-  void router.push('/search')
+function submitSearch(): void {
+  const keyword = searchKeyword.value.trim()
+  void router.push({ path: '/search', query: keyword ? { keyword } : {} })
 }
 
 function goNotifications(): void {
   void router.push('/notifications')
+}
+
+function switchTheme(): void {
+  themeMode.value = toggleTheme(themeMode.value)
 }
 
 function handleCommand(command: string): void {
@@ -67,8 +77,8 @@ watch(() => userStore.isLoggedIn, refreshUnread)
     <header class="front-navbar">
       <div class="front-navbar__inner">
         <router-link class="front-navbar__logo" to="/">
-          <span class="front-navbar__logo-icon">🎓</span>
-          <span>校园社团系统</span>
+          <Icon :icon="ICONS.seedling" class="front-navbar__logo-icon" />
+          <span class="front-navbar__logo-text">校园社团</span>
         </router-link>
 
         <nav class="front-navbar__nav">
@@ -84,8 +94,22 @@ watch(() => userStore.isLoggedIn, refreshUnread)
         </nav>
 
         <div class="front-navbar__actions">
-          <el-tooltip content="搜索社团与活动" placement="bottom">
-            <el-button :icon="Search" circle @click="goSearch" />
+          <form class="front-navbar__search" role="search" @submit.prevent="submitSearch">
+            <el-input
+              v-model="searchKeyword"
+              placeholder="搜索社团 / 活动"
+              :prefix-icon="Search"
+              clearable
+            />
+          </form>
+
+          <el-tooltip :content="themeMode === 'light' ? '切换深色' : '切换浅色'" placement="bottom">
+            <el-button circle :aria-label="themeMode === 'light' ? '切换深色' : '切换浅色'" @click="switchTheme">
+              <el-icon>
+                <Moon v-if="themeMode === 'light'" />
+                <Sunny v-else />
+              </el-icon>
+            </el-button>
           </el-tooltip>
 
           <el-badge :value="unreadCount" :hidden="unreadCount === 0">
@@ -96,7 +120,7 @@ watch(() => userStore.isLoggedIn, refreshUnread)
             <span class="front-navbar__user">
               <span class="front-navbar__avatar">{{ userStore.userInfo?.avatar }}</span>
               <span class="front-navbar__name">{{ userStore.userInfo?.name }}</span>
-              <el-tag size="small" type="info" effect="dark">{{ roleLabel }}</el-tag>
+              <el-tag size="small" type="info" effect="plain">{{ roleLabel }}</el-tag>
             </span>
             <template #dropdown>
               <el-dropdown-menu>
@@ -142,14 +166,20 @@ watch(() => userStore.isLoggedIn, refreshUnread)
   top: 0;
   z-index: 100;
   height: var(--app-navbar-height);
-  background: var(--app-color-primary);
-  box-shadow: 0 2px 8px rgba(29, 95, 208, 0.25);
+  background: rgba(255, 255, 255, 0.86);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--app-color-border);
+  box-shadow: 0 1px 8px rgba(31, 45, 61, 0.06);
+}
+
+html.dark .front-navbar {
+  background: rgba(14, 19, 16, 0.86);
 }
 
 .front-navbar__inner {
   display: flex;
   align-items: center;
-  gap: 32px;
+  gap: 24px;
   max-width: var(--app-container-width);
   height: 100%;
   margin: 0 auto;
@@ -160,13 +190,18 @@ watch(() => userStore.isLoggedIn, refreshUnread)
   display: flex;
   gap: 8px;
   align-items: center;
-  font-size: 18px;
-  font-weight: 700;
-  color: #fff;
 }
 
 .front-navbar__logo-icon {
-  font-size: 22px;
+  font-size: 26px;
+}
+
+.front-navbar__logo-text {
+  font-family: var(--app-font-display);
+  font-size: 20px;
+  font-style: italic;
+  letter-spacing: 0.04em;
+  color: var(--app-color-primary-deep);
 }
 
 .front-navbar__nav {
@@ -176,21 +211,22 @@ watch(() => userStore.isLoggedIn, refreshUnread)
 }
 
 .front-navbar__link {
-  padding: 0 14px;
-  line-height: var(--app-navbar-height);
-  color: rgba(255, 255, 255, 0.85);
-  border-bottom: 3px solid transparent;
-  transition: color 0.2s;
+  padding: 6px 14px;
+  color: var(--app-color-text-secondary);
+  border-radius: 999px;
+  transition:
+    color 0.2s,
+    background 0.2s;
 }
 
 .front-navbar__link:hover {
-  color: #fff;
+  color: var(--app-color-primary);
 }
 
 .front-navbar__link.is-active {
   font-weight: 600;
-  color: #fff;
-  border-bottom-color: #fff;
+  color: var(--app-color-primary);
+  background: var(--app-color-primary-bg);
 }
 
 .front-navbar__actions {
@@ -199,11 +235,15 @@ watch(() => userStore.isLoggedIn, refreshUnread)
   align-items: center;
 }
 
+.front-navbar__search {
+  width: 220px;
+}
+
 .front-navbar__user {
   display: flex;
   gap: 8px;
   align-items: center;
-  color: #fff;
+  color: var(--app-color-text);
   cursor: pointer;
   outline: none;
 }
@@ -215,7 +255,7 @@ watch(() => userStore.isLoggedIn, refreshUnread)
   width: 32px;
   height: 32px;
   font-size: 18px;
-  background: #fff;
+  background: var(--app-color-primary-bg);
   border-radius: 50%;
 }
 
@@ -232,5 +272,11 @@ watch(() => userStore.isLoggedIn, refreshUnread)
   font-size: 12px;
   color: var(--app-color-text-secondary);
   text-align: center;
+}
+
+@media (max-width: 768px) {
+  .front-navbar__search {
+    display: none;
+  }
 }
 </style>

@@ -32,6 +32,7 @@ class Club(Record, Base):
     name: Mapped[str] = mapped_column(String(100), unique=True)
     category: Mapped[str] = mapped_column(String(30), index=True)
     logo: Mapped[str] = mapped_column(String(2048), default="🎓")
+    cover: Mapped[str] = mapped_column(String(2048), default="")
     description: Mapped[str] = mapped_column(String(500), default="")
     introduction: Mapped[str] = mapped_column(Text, default="")
     founded_at: Mapped[date]

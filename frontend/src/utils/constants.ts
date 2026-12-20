@@ -2,6 +2,7 @@ import type { ActivityStatus } from '@/types/activity'
 import type { AiAuditAction, AiAuditStatus, KbVisibility } from '@/types/ai'
 import type { ApplicationStatus, ClubRelation } from '@/types/club'
 import type { Role } from '@/types/common'
+import type { NotificationType } from '@/types/notification'
 
 /** localStorage 中 token 的键名 */
 export const TOKEN_STORAGE_KEY = 'campus_club_token'
@@ -18,6 +19,33 @@ export const ROLE_LABELS: Record<Role, string> = {
 
 /** 社团分类（与 UI 稿筛选项一致） */
 export const CLUB_CATEGORIES = ['学术科技', '文化艺术', '体育竞技', '志愿服务'] as const
+
+/** 分类 → 主题色变量（与 variables.css 分类色对应） */
+const CATEGORY_COLOR_VARS: Record<string, string> = {
+  学术科技: 'var(--app-cat-tech)',
+  文化艺术: 'var(--app-cat-art)',
+  体育竞技: 'var(--app-cat-sport)',
+  志愿服务: 'var(--app-cat-volunteer)'
+}
+
+/** 取分类点缀色，未匹配时回退品牌主色 */
+export function categoryColor(category: string): string {
+  return CATEGORY_COLOR_VARS[category] ?? 'var(--app-color-primary)'
+}
+
+/** 活动类型 → 主题色变量 */
+const ACTIVITY_TYPE_COLOR_VARS: Record<string, string> = {
+  讲座: 'var(--app-cat-tech)',
+  比赛: 'var(--app-cat-sport)',
+  演出: 'var(--app-cat-art)',
+  实践: 'var(--app-cat-volunteer)',
+  志愿活动: 'var(--app-cat-volunteer)'
+}
+
+/** 取活动类型点缀色，未匹配时回退品牌主色 */
+export function activityTypeColor(type: string): string {
+  return ACTIVITY_TYPE_COLOR_VARS[type] ?? 'var(--app-color-primary)'
+}
 
 /** 社团分类联合类型 */
 export type ClubCategory = (typeof CLUB_CATEGORIES)[number]
@@ -42,6 +70,13 @@ export const CLUB_RELATION_LABELS: Record<ClubRelation, string> = {
   approved: '已通过',
   rejected: '已拒绝',
   member: '已是成员'
+}
+
+/** 通知类型中文名 */
+export const NOTIFICATION_TYPE_LABELS: Record<NotificationType, string> = {
+  application: '入社申请',
+  activity: '活动上新',
+  venue: '场地反馈'
 }
 
 /** 活动状态中文名 */

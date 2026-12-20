@@ -7,9 +7,14 @@ import { createApp } from 'vue'
 import App from './App.vue'
 import router from './router'
 import { setupRouterGuards } from './router/guards'
+import { applyTheme, getStoredTheme } from '@/utils/theme'
 
+import '@fontsource/smiley-sans'
 import 'element-plus/dist/index.css'
+import 'element-plus/theme-chalk/dark/css-vars.css'
 import '@/styles/index.css'
+
+applyTheme(getStoredTheme())
 
 const app = createApp(App)
 

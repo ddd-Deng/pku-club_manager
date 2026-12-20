@@ -85,10 +85,13 @@ mockRoute('PUT', '/api/clubs/:id', (ctx) => {
   const description = readString(ctx.data, 'description')
   const introduction = readString(ctx.data, 'introduction')
   const logo = readString(ctx.data, 'logo')
+  const category = readString(ctx.data, 'category')
   if (name) club.name = name
+  if (category) club.category = category
   if (description) club.description = description
   if (introduction) club.introduction = introduction
   if (logo) club.logo = logo
+  if (typeof ctx.data.cover === 'string') club.cover = ctx.data.cover
   if (Array.isArray(ctx.data.tags)) {
     club.tags = (ctx.data.tags as unknown[]).filter((tag): tag is string => typeof tag === 'string')
   }

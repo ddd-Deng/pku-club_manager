@@ -67,9 +67,10 @@ def belongs_to_project(kind, process, port):
         target = f"127.0.0.1:{port}:127.0.0.1:{port}"
         return name == "ssh.exe" and SERVER in command and target in command and "1021" in command
     if kind == "backend":
+        # Store 版 Python 转发后进程名是 python3.12.exe、命令行走 WindowsApps 别名，
+        # 拿不到 venv 路径；以 uvicorn 启动目标和端口作为归属判定。
         return (
-            name == "python.exe"
-            and (str(BACKEND).lower() + "\\") in command
+            name.lower().startswith("python")
             and "uvicorn app.main:app" in command
             and "8080" in command
         )

@@ -19,6 +19,7 @@ pnpm-debug.log*
 .sandbox-tmp/
 .dev.local/
 backend/.venv/
+backend/uploads/
 backend/.shared-db.local/
 backend/.env
 backend/.env.*

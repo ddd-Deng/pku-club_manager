@@ -29,54 +29,6 @@ mockRoute('GET', '/api/test/hello', (): HelloResult => {
   }
 })
 
-/* ---------------- 消息与通知 ---------------- */
-
-mockRoute('GET', '/api/notifications', (ctx) => {
-  const user = requireAuth(ctx)
-  const type = readString(ctx.params, 'type')
-  const readParam = ctx.params.read
-  const list = mockDb.notifications
-    .filter((item) => {
-      if (item.userId !== user.id) return false
-      if (type && item.type !== type) return false
-      if (typeof readParam === 'string') {
-        return item.read === (readParam === 'true')
-      }
-      return true
-    })
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-  return paginate(list, ctx.params.page, ctx.params.pageSize)
-})
-
-mockRoute('GET', '/api/notifications/unread-count', (ctx) => {
-  const user = requireAuth(ctx)
-  return mockDb.notifications.filter((item) => item.userId === user.id && !item.read).length
-})
-
-mockRoute('PUT', '/api/notifications/:id/read', (ctx) => {
-  const user = requireAuth(ctx)
-  const notification = mockDb.notifications.find(
-    (item) => item.id === ctx.pathParams.id && item.userId === user.id
-  )
-  if (!notification) {
-    throw new MockError(1404, '通知不存在')
-  }
-  notification.read = true
-  return notification
-})
-
-mockRoute('PUT', '/api/notifications/read-all', (ctx) => {
-  const user = requireAuth(ctx)
-  let updated = 0
-  mockDb.notifications.forEach((item) => {
-    if (item.userId === user.id && !item.read) {
-      item.read = true
-      updated += 1
-    }
-  })
-  return { updated }
-})
-
 /* ---------------- 场地与物资预约 ---------------- */
 
 mockRoute('GET', '/api/venues', () => mockDb.venues)

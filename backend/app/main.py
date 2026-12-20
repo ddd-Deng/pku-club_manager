@@ -24,6 +24,7 @@ from app.routes import (
     kb,
     notifications,
     search,
+    uploads,
     users,
     venues,
 )
@@ -124,6 +125,7 @@ def create_app(
         kb.router,
         ai.router,
         discovery.router,
+        uploads.router,
     ):
         app.include_router(router)
     return app

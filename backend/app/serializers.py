@@ -42,6 +42,7 @@ def club_data(db: Session, club: Club) -> dict:
         "name": club.name,
         "category": club.category,
         "logo": club.logo,
+        "cover": club.cover,
         # 历史数据可能残留 <p> 等标签，读取时统一归一为纯文本
         "description": plain_text(club.description),
         "introduction": plain_text(club.introduction),

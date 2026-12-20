@@ -1,28 +1,203 @@
 <script setup lang="ts">
 import { ArrowLeft, Document, User } from '@element-plus/icons-vue'
-import { computed, onMounted, ref } from 'vue'
+import { ElMessage } from 'element-plus'
+import { computed, onMounted, reactive, ref, type CSSProperties } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
-import { getClubDetail } from '@/api/club'
+import { getClubDetail, updateClub } from '@/api/club'
+import { uploadImage } from '@/api/upload'
 import ActivityCard from '@/components/ActivityCard.vue'
 import StateBlock from '@/components/StateBlock.vue'
+import { isMockEnabled } from '@/mock'
+import { useUserStore } from '@/stores/user'
 import type { ClubDetail } from '@/types/club'
+import { categoryColor, CLUB_CATEGORIES } from '@/utils/constants'
 import { formatDate } from '@/utils/format'
+import { isImageUrl, resolveImageSrc } from '@/utils/media'
 
 const route = useRoute()
 const router = useRouter()
+const userStore = useUserStore()
 const clubId = computed(() => String(route.params.id))
 
 const loading = ref(false)
 const errorMessage = ref('')
 const club = ref<ClubDetail | null>(null)
+const activitySort = ref<'time' | 'heat'>('time')
 
+/* ---------- 管理者在主页直接编辑（所见即所得） ---------- */
+const editing = ref(false)
+const saving = ref(false)
+const draft = reactive({
+  name: '',
+  category: '',
+  logo: '',
+  cover: '',
+  description: '',
+  introduction: '',
+  tags: [] as string[]
+})
+const tagInput = ref('')
+const imageEditorField = ref<'logo' | 'cover' | null>(null)
+const imageUrlInput = ref('')
+const fileInputRef = ref<HTMLInputElement>()
+
+/** 当前用户是否可管理本社团：本社社长或系统管理员 */
+const canManage = computed(() => {
+  if (!club.value) return false
+  if (userStore.role === 'admin') return true
+  return userStore.role === 'clubAdmin' && userStore.userInfo?.clubId === club.value.id
+})
+
+/** 编辑中横幅 / 简介实时预览 draft，否则显示已保存的 club */
+const viewClub = computed<ClubDetail | null>(() => {
+  if (!club.value) return null
+  return editing.value ? { ...club.value, ...draft } : club.value
+})
+
+/** 封面头图：有背景图用背景图，否则按分类色渐变 */
+const bannerStyle = computed<CSSProperties>(() => {
+  const view = viewClub.value
+  const cover = view?.cover ?? ''
+  if (cover && isImageUrl(cover)) {
+    return {
+      background: `linear-gradient(180deg, rgba(0, 0, 0, 0.15), rgba(0, 0, 0, 0.55)), url("${resolveImageSrc(cover)}") center / cover no-repeat`
+    }
+  }
+  const catColor = view ? categoryColor(view.category) : 'var(--app-color-primary)'
+  return {
+    background: `radial-gradient(circle at 92% -20%, rgba(255, 255, 255, 0.25), transparent 55%), linear-gradient(135deg, ${catColor}, var(--app-color-primary))`
+  }
+})
+
+function startEdit(): void {
+  if (!club.value) return
+  draft.name = club.value.name
+  draft.category = club.value.category
+  draft.logo = club.value.logo
+  draft.cover = club.value.cover ?? ''
+  draft.description = club.value.description
+  draft.introduction = club.value.introduction
+  draft.tags = [...club.value.tags]
+  editing.value = true
+}
+
+function cancelEdit(): void {
+  editing.value = false
+  imageEditorField.value = null
+}
+
+/** data URL 只在本地 mock 直接存；连接真实服务器时先上传换成可访问链接 */
+async function resolveImage(value: string, filename: string): Promise<string> {
+  if (!value.startsWith('data:') || isMockEnabled()) return value
+  const blob = await (await fetch(value)).blob()
+  const { url } = await uploadImage(blob, filename)
+  return url
+}
+
+async function saveEdit(): Promise<void> {
+  if (!draft.name.trim()) {
+    ElMessage.warning('社团名称不能为空')
+    return
+  }
+  saving.value = true
+  try {
+    const [logo, cover] = await Promise.all([
+      resolveImage(draft.logo, 'avatar.png'),
+      resolveImage(draft.cover, 'cover.png')
+    ])
+    club.value = await updateClub(clubId.value, {
+      name: draft.name.trim(),
+      category: draft.category,
+      logo,
+      cover,
+      description: draft.description,
+      introduction: draft.introduction,
+      tags: [...draft.tags]
+    })
+    editing.value = false
+    imageEditorField.value = null
+    ElMessage.success('社团资料已保存')
+  } catch {
+    // 请求层已统一提示错误
+  } finally {
+    saving.value = false
+  }
+}
+
+/* ---------- 头像 / 背景图设置 ---------- */
+function openImageEditor(field: 'logo' | 'cover'): void {
+  imageEditorField.value = field
+  imageUrlInput.value = draft[field].startsWith('data:') ? '' : draft[field]
+}
+
+function applyImageUrl(): void {
+  if (imageEditorField.value) {
+    draft[imageEditorField.value] = imageUrlInput.value.trim()
+  }
+  imageEditorField.value = null
+}
+
+function clearCover(): void {
+  draft.cover = ''
+}
+
+function triggerUpload(): void {
+  fileInputRef.value?.click()
+}
+
+function handleFileChange(event: Event): void {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file || !imageEditorField.value) return
+  if (!file.type.startsWith('image/')) {
+    ElMessage.warning('请选择图片文件')
+    return
+  }
+  if (file.size > 2 * 1024 * 1024) {
+    ElMessage.warning('图片不能超过 2MB')
+    return
+  }
+  const reader = new FileReader()
+  reader.onload = () => {
+    if (imageEditorField.value) {
+      draft[imageEditorField.value] = String(reader.result)
+      imageEditorField.value = null
+    }
+  }
+  reader.readAsDataURL(file)
+}
+
+/* ---------- 标签编辑 ---------- */
+function addTag(): void {
+  const value = tagInput.value.trim()
+  if (!value) return
+  if (draft.tags.length >= 5) {
+    ElMessage.warning('标签最多 5 个')
+    return
+  }
+  if (!draft.tags.includes(value)) draft.tags.push(value)
+  tagInput.value = ''
+}
+
+function removeTag(tag: string): void {
+  draft.tags = draft.tags.filter((item) => item !== tag)
+}
+
+/* ---------- 数据加载与既有逻辑 ---------- */
 /** 数据加载：统一三态，失败交给 StateBlock 展示并提供重试 */
 async function loadClub(): Promise<void> {
   loading.value = true
   errorMessage.value = ''
   try {
     club.value = await getClubDetail(clubId.value)
+    editing.value = false
+    // 关系状态改成一次性轻提示，不再常驻页面顶部
+    const tip = relationTip.value
+    if (tip) {
+      ElMessage({ type: tip.type, message: tip.title, showClose: true, duration: 3000 })
+    }
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '加载失败'
   } finally {
@@ -44,6 +219,15 @@ function goProfile(): void {
   void router.push('/profile')
 }
 
+/** 近期活动排序：默认按开始时间，可切换为按报名热度 */
+const sortedActivities = computed(() => {
+  const list = [...(club.value?.recentActivities ?? [])]
+  if (activitySort.value === 'heat') {
+    return list.sort((a, b) => b.registeredCount - a.registeredCount)
+  }
+  return list.sort((a, b) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime())
+})
+
 /** 我与该社团的关系：驱动状态提示与申请按钮，解决"提交后看不到进度"的问题 */
 const myStatus = computed(() => club.value?.myStatus ?? null)
 const isMember = computed(() => myStatus.value === 'member' || myStatus.value === 'approved')
@@ -56,7 +240,7 @@ const applyButtonText = computed(() => {
   return '申请加入'
 })
 
-/** 关系提示条：仅登录后且与该社团已有关系时出现 */
+/** 关系提示内容：仅登录后且与该社团已有关系时提示 */
 const relationTip = computed(() => {
   switch (myStatus.value) {
     case 'member':
@@ -92,29 +276,147 @@ const relationTip = computed(() => {
     </el-button>
 
     <StateBlock :loading="loading" :error="errorMessage" @retry="loadClub">
-      <template v-if="club">
-        <el-alert
-          v-if="relationTip"
-          class="club-detail__relation"
-          :type="relationTip.type"
-          :title="relationTip.title"
-          :description="relationTip.description"
-          :closable="false"
-          show-icon
-        />
+      <template v-if="viewClub">
+        <div class="club-detail__banner" :class="{ 'is-editing': editing }" :style="bannerStyle">
+          <div class="club-detail__banner-tools">
+            <button
+              v-if="!editing && canManage"
+              type="button"
+              class="club-detail__tool"
+              @click="startEdit"
+            >
+              编辑资料
+            </button>
+            <template v-if="editing">
+              <button type="button" class="club-detail__tool" @click="openImageEditor('cover')">
+                更换背景
+              </button>
+              <button
+                v-if="viewClub.cover"
+                type="button"
+                class="club-detail__tool"
+                @click="clearCover"
+              >
+                移除背景
+              </button>
+            </template>
+          </div>
 
-        <el-card class="club-detail__head" shadow="never">
-          <div class="club-detail__head-main">
-            <span class="club-detail__logo">{{ club.logo }}</span>
+          <div v-if="imageEditorField" class="club-detail__image-editor">
+            <p class="club-detail__image-editor-title">
+              {{ imageEditorField === 'logo' ? '设置头像（emoji 或图片链接）' : '设置背景图' }}
+            </p>
+            <el-input
+              v-model="imageUrlInput"
+              size="small"
+              :placeholder="imageEditorField === 'logo' ? '例如 📷 或 https://...' : 'https://...'"
+              @keyup.enter="applyImageUrl"
+            />
+            <div class="club-detail__image-editor-actions">
+              <el-button size="small" type="primary" @click="applyImageUrl">应用</el-button>
+              <el-button size="small" @click="triggerUpload">上传图片</el-button>
+              <el-button size="small" text @click="imageEditorField = null">取消</el-button>
+            </div>
+            <p class="club-detail__image-editor-tip">
+              支持本地上传（jpg / png / webp / gif，不超过 2MB），也可以直接粘贴图片链接
+            </p>
+          </div>
+
+          <div class="club-detail__banner-main">
+            <span class="club-detail__logo-wrap">
+              <span
+                class="club-detail__logo"
+                :class="{ 'is-editable': editing }"
+                @click="editing && openImageEditor('logo')"
+              >
+                <img
+                  v-if="isImageUrl(viewClub.logo)"
+                  class="club-detail__logo-img"
+                  :src="resolveImageSrc(viewClub.logo)"
+                  alt=""
+                />
+                <template v-else>{{ viewClub.logo }}</template>
+              </span>
+              <span
+                v-if="editing"
+                class="club-detail__logo-edit"
+                @click="openImageEditor('logo')"
+                >换</span
+              >
+            </span>
+
             <div class="club-detail__title">
-              <h2 class="club-detail__name">{{ club.name }}</h2>
+              <el-input
+                v-if="editing"
+                v-model="draft.name"
+                class="club-detail__name-input"
+                maxlength="30"
+              />
+              <h2 v-else class="club-detail__name">{{ viewClub.name }}</h2>
               <div class="club-detail__meta">
-                <el-tag effect="plain" type="primary">{{ club.category }}</el-tag>
-                <span><el-icon><User /></el-icon>成员 {{ club.memberCount }} 人</span>
-                <span>成立于 {{ formatDate(club.foundedAt) }}</span>
+                <el-select
+                  v-if="editing"
+                  v-model="draft.category"
+                  size="small"
+                  class="club-detail__category-select"
+                >
+                  <el-option v-for="c in CLUB_CATEGORIES" :key="c" :value="c" :label="c" />
+                </el-select>
+                <span v-else class="club-detail__meta-pill">{{ viewClub.category }}</span>
+                <span class="club-detail__meta-item">
+                  <el-icon><User /></el-icon>{{ viewClub.memberCount }} 人
+                </span>
+                <span class="club-detail__meta-item"
+                  >成立于 {{ formatDate(viewClub.foundedAt) }}</span
+                >
               </div>
+            </div>
+
+            <el-button
+              v-if="!editing"
+              class="club-detail__apply"
+              round
+              :disabled="!canApply"
+              @click="goApply"
+            >
+              {{ applyButtonText }}
+            </el-button>
+          </div>
+        </div>
+
+        <el-card class="club-detail__intro-card" shadow="never">
+          <el-form v-if="editing" label-position="top" @submit.prevent>
+            <el-form-item label="一句话简介（卡片展示）">
+              <el-input v-model="draft.description" maxlength="60" show-word-limit />
+            </el-form-item>
+            <el-form-item label="详细介绍">
+              <el-input v-model="draft.introduction" type="textarea" :rows="4" />
+            </el-form-item>
+            <el-form-item label="标签（最多 5 个，回车添加）">
+              <div class="club-detail__tag-editor">
+                <el-tag
+                  v-for="tag in draft.tags"
+                  :key="tag"
+                  closable
+                  effect="plain"
+                  @close="removeTag(tag)"
+                >
+                  {{ tag }}
+                </el-tag>
+                <el-input
+                  v-if="draft.tags.length < 5"
+                  v-model="tagInput"
+                  class="club-detail__tag-input"
+                  placeholder="输入后回车添加"
+                  @keyup.enter="addTag"
+                />
+              </div>
+            </el-form-item>
+          </el-form>
+          <template v-else>
+            <div v-if="viewClub.tags.length" class="club-detail__tags">
               <el-tag
-                v-for="tag in club.tags"
+                v-for="tag in viewClub.tags"
                 :key="tag"
                 class="club-detail__tag"
                 effect="plain"
@@ -124,25 +426,16 @@ const relationTip = computed(() => {
                 {{ tag }}
               </el-tag>
             </div>
-            <el-button
-              class="club-detail__apply"
-              round
-              type="primary"
-              :disabled="!canApply"
-              @click="goApply"
-            >
-              {{ applyButtonText }}
-            </el-button>
-          </div>
-          <p class="club-detail__desc">{{ club.description }}</p>
-          <div class="club-detail__intro">{{ club.introduction }}</div>
+            <p class="club-detail__desc">{{ viewClub.description }}</p>
+            <div class="club-detail__intro">{{ viewClub.introduction }}</div>
+          </template>
         </el-card>
 
         <div class="club-detail__grid">
           <div class="club-detail__column">
-            <el-card v-if="club.notices.length" shadow="never">
+            <el-card v-if="viewClub.notices.length" shadow="never">
               <h3 class="app-section-title">社团公告</h3>
-              <div v-for="notice in club.notices" :key="notice.id" class="club-detail__notice">
+              <div v-for="notice in viewClub.notices" :key="notice.id" class="club-detail__notice">
                 <div class="club-detail__notice-head">
                   <el-icon><Document /></el-icon>
                   <strong>{{ notice.title }}</strong>
@@ -153,14 +446,28 @@ const relationTip = computed(() => {
             </el-card>
 
             <el-card shadow="never">
-              <h3 class="app-section-title">近期活动</h3>
-              <el-empty
-                v-if="!club.recentActivities.length"
-                description="暂无活动"
-                :image-size="80"
-              />
+              <div class="club-detail__activities-head">
+                <h3 class="app-section-title">近期活动</h3>
+                <div class="club-detail__sort" role="group" aria-label="活动排序">
+                  <button
+                    type="button"
+                    :class="{ 'is-active': activitySort === 'time' }"
+                    @click="activitySort = 'time'"
+                  >
+                    按时间
+                  </button>
+                  <button
+                    type="button"
+                    :class="{ 'is-active': activitySort === 'heat' }"
+                    @click="activitySort = 'heat'"
+                  >
+                    按热度
+                  </button>
+                </div>
+              </div>
+              <el-empty v-if="!sortedActivities.length" description="暂无活动" :image-size="80" />
               <div
-                v-for="activity in club.recentActivities"
+                v-for="activity in sortedActivities"
                 :key="activity.id"
                 class="club-detail__activity"
               >
@@ -172,7 +479,7 @@ const relationTip = computed(() => {
           <el-card shadow="never" class="club-detail__apply-card">
             <h3 class="app-section-title">加入社团</h3>
             <p class="club-detail__apply-tip">
-              对{{ club.name }}感兴趣？登录学生账号提交入社申请，等待社长审核。
+              对{{ viewClub.name }}感兴趣？登录学生账号提交入社申请，等待社长审核。
             </p>
             <el-button round type="primary" :disabled="!canApply" @click="goApply">
               {{ applyButtonText }}
@@ -190,6 +497,20 @@ const relationTip = computed(() => {
         </div>
       </template>
     </StateBlock>
+
+    <div v-if="editing" class="club-detail__edit-bar">
+      <span class="club-detail__edit-hint">编辑预览中，改动实时可见</span>
+      <el-button @click="cancelEdit">取消</el-button>
+      <el-button type="primary" :loading="saving" @click="saveEdit">保存修改</el-button>
+    </div>
+
+    <input
+      ref="fileInputRef"
+      type="file"
+      accept="image/*"
+      class="club-detail__file-input"
+      @change="handleFileChange"
+    />
   </div>
 </template>
 
@@ -199,66 +520,214 @@ const relationTip = computed(() => {
   padding-left: 0;
 }
 
-.club-detail__relation {
+.club-detail__banner {
+  position: relative;
+  overflow: hidden;
+  padding: 28px;
   margin-bottom: 16px;
+  color: #fff;
+  border-radius: var(--app-radius-lg);
+  box-shadow: var(--app-shadow-hero);
 }
 
-.club-detail__head {
-  margin-bottom: 16px;
+.club-detail__banner.is-editing {
+  outline: 2px dashed rgba(255, 255, 255, 0.55);
+  outline-offset: -10px;
 }
 
-.club-detail__head-main {
+.club-detail__banner-tools {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  z-index: 2;
+  display: flex;
+  gap: 8px;
+}
+
+.club-detail__tool {
+  padding: 6px 14px;
+  font-size: 13px;
+  color: #fff;
+  background: rgba(255, 255, 255, 0.2);
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  border-radius: 999px;
+  cursor: pointer;
+  backdrop-filter: blur(6px);
+  transition: background 0.2s;
+}
+
+.club-detail__tool:hover {
+  background: rgba(255, 255, 255, 0.34);
+}
+
+.club-detail__image-editor {
+  position: absolute;
+  top: 60px;
+  right: 16px;
+  z-index: 3;
+  width: 300px;
+  padding: 14px;
+  color: var(--app-color-text);
+  background: var(--app-color-surface);
+  border-radius: var(--app-radius-md);
+  box-shadow: var(--app-shadow-card-hover);
+}
+
+.club-detail__image-editor-title {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.club-detail__image-editor-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 10px;
+}
+
+.club-detail__image-editor-tip {
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--app-color-text-placeholder);
+}
+
+.club-detail__banner-main {
   display: flex;
   gap: 20px;
-  align-items: flex-start;
+  align-items: center;
+}
+
+.club-detail__logo-wrap {
+  position: relative;
+  flex-shrink: 0;
 }
 
 .club-detail__logo {
   display: flex;
-  flex-shrink: 0;
   align-items: center;
   justify-content: center;
   width: 72px;
   height: 72px;
+  overflow: hidden;
   font-size: 36px;
-  background: var(--app-color-primary-bg);
+  background: var(--app-color-surface);
+  border: 3px solid rgba(255, 255, 255, 0.7);
   border-radius: 50%;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
+}
+
+.club-detail__logo.is-editable {
+  cursor: pointer;
+}
+
+.club-detail__logo-edit {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  font-size: 12px;
+  color: #fff;
+  background: var(--app-color-primary);
+  border: 2px solid #fff;
+  border-radius: 50%;
+  box-shadow: var(--app-shadow-card);
+  cursor: pointer;
+}
+
+.club-detail__logo-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 .club-detail__title {
   flex: 1;
+  min-width: 0;
 }
 
 .club-detail__name {
-  margin: 0 0 8px;
-  font-size: 20px;
-  font-weight: 600;
+  margin: 0 0 10px;
+  font-family: var(--app-font-display);
+  font-size: 24px;
+  font-style: italic;
+  font-weight: 400;
+  letter-spacing: 0.02em;
+}
+
+.club-detail__name-input {
+  max-width: 320px;
+  margin-bottom: 10px;
+}
+
+.club-detail__category-select {
+  width: 140px;
 }
 
 .club-detail__meta {
   display: flex;
-  gap: 14px;
+  flex-wrap: wrap;
+  gap: 10px 14px;
   align-items: center;
   font-size: 13px;
-  color: var(--app-color-text-secondary);
 }
 
-.club-detail__meta span {
+.club-detail__meta-pill {
+  padding: 3px 12px;
+  background: rgba(255, 255, 255, 0.2);
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 999px;
+}
+
+.club-detail__meta-item {
   display: flex;
   gap: 4px;
   align-items: center;
-}
-
-.club-detail__tag {
-  margin: 10px 8px 0 0;
+  color: rgba(255, 255, 255, 0.9);
 }
 
 .club-detail__apply {
   flex-shrink: 0;
+  color: var(--app-color-primary-dark);
+  background: #fff;
+  border: none;
+}
+
+.club-detail__apply:hover {
+  color: var(--app-color-primary-dark);
+  background: rgba(255, 255, 255, 0.92);
+}
+
+.club-detail__intro-card {
+  margin-bottom: 16px;
+}
+
+.club-detail__tags {
+  margin-bottom: 6px;
+}
+
+.club-detail__tag {
+  margin: 0 8px 8px 0;
+}
+
+.club-detail__tag-editor {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.club-detail__tag-input {
+  width: 160px;
 }
 
 .club-detail__desc {
-  margin: 16px 0 8px;
+  margin: 4px 0 10px;
   color: var(--app-color-text-secondary);
 }
 
@@ -280,6 +749,45 @@ const relationTip = computed(() => {
   display: flex;
   flex-direction: column;
   gap: 16px;
+}
+
+.club-detail__activities-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 16px;
+}
+
+.club-detail__activities-head .app-section-title {
+  margin-bottom: 0;
+}
+
+.club-detail__sort {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  background: var(--app-color-bg);
+  border-radius: 999px;
+}
+
+.club-detail__sort button {
+  padding: 5px 14px;
+  font-size: 13px;
+  color: var(--app-color-text-secondary);
+  background: transparent;
+  border: none;
+  border-radius: 999px;
+  cursor: pointer;
+  transition:
+    color 0.2s,
+    background 0.2s;
+}
+
+.club-detail__sort button.is-active {
+  font-weight: 600;
+  color: var(--app-color-primary);
+  background: var(--app-color-surface);
+  box-shadow: var(--app-shadow-card);
 }
 
 .club-detail__notice {
@@ -331,9 +839,38 @@ const relationTip = computed(() => {
   padding-left: 0;
 }
 
+/* 编辑时的浮动操作条 */
+.club-detail__edit-bar {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 90;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 12px 16px;
+  background: var(--app-color-surface);
+  border: 1px solid var(--app-color-border);
+  border-radius: var(--app-radius-lg);
+  box-shadow: var(--app-shadow-card-hover);
+}
+
+.club-detail__edit-hint {
+  font-size: 12px;
+  color: var(--app-color-text-secondary);
+}
+
+.club-detail__file-input {
+  display: none;
+}
+
 @media (max-width: 992px) {
   .club-detail__grid {
     grid-template-columns: 1fr;
+  }
+
+  .club-detail__banner-main {
+    flex-wrap: wrap;
   }
 }
 </style>

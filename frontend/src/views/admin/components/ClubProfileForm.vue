@@ -20,6 +20,7 @@ const form = reactive({
   description: '',
   introduction: '',
   logo: '',
+  cover: '',
   tags: [] as string[]
 })
 
@@ -35,6 +36,7 @@ async function load(): Promise<void> {
     form.description = detail.description
     form.introduction = detail.introduction
     form.logo = detail.logo
+    form.cover = detail.cover ?? ''
     form.tags = [...detail.tags]
     emit('club-loaded', detail.name)
   } catch (error) {
@@ -71,6 +73,7 @@ async function save(): Promise<void> {
       description: form.description,
       introduction: form.introduction,
       logo: form.logo,
+      cover: form.cover,
       tags: form.tags
     })
     clubDetail.value = detail
@@ -110,6 +113,9 @@ async function save(): Promise<void> {
         <el-input v-model="form.logo" placeholder="例如 📷">
           <template #append>{{ form.logo }}</template>
         </el-input>
+      </el-form-item>
+      <el-form-item label="主页背景图链接（可选，留空则使用分类色封面）">
+        <el-input v-model="form.cover" placeholder="https://... 图片链接" />
       </el-form-item>
       <el-form-item label="标签（最多 5 个）">
         <div class="club-profile-form__tags">

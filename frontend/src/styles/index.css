@@ -40,13 +40,16 @@ a {
   box-shadow: var(--app-shadow-card);
 }
 
-/* 区块标题（卡片内标题 + 蓝色下划线，参考 UI 稿） */
+/* 区块标题（展示字体 + 主题色下划线） */
 .app-section-title {
   position: relative;
   margin: 0 0 16px;
   padding-bottom: 10px;
-  font-size: 16px;
+  font-family: var(--app-font-display);
+  font-size: 17px;
+  font-style: italic;
   font-weight: 600;
+  letter-spacing: 0.02em;
   color: var(--app-color-text);
 }
 

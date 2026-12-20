@@ -108,6 +108,8 @@ class ClubPayload(Payload):
     description: Annotated[str, Field(min_length=1, max_length=500)] | None = None
     introduction: Annotated[str, Field(max_length=50000)] | None = None
     logo: Annotated[str, Field(min_length=1, max_length=2048)] | None = None
+    cover: Annotated[str, Field(max_length=2048)] | None = None
+    category: Literal["学术科技", "文化艺术", "体育竞技", "志愿服务"] | None = None
     tags: (
         Annotated[list[Annotated[str, Field(min_length=1, max_length=30)]], Field(max_length=5)]
         | None

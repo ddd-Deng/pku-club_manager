@@ -34,6 +34,8 @@ class Settings(BaseSettings):
     kb_pdf_max_pages: int = Field(default=500, ge=1)
     # pdf 解析时间上限：须明显短于前端上传超时（60 秒），为传输和入库留出余量
     kb_pdf_timeout_seconds: float = Field(default=30, gt=0)
+    # 图片上传（社团头像 / 背景图）存储目录；留空用 backend/uploads，服务器上指向持久目录
+    upload_dir: str = ""
 
     @field_validator("database_url")
     @classmethod
@@ -49,3 +51,6 @@ class Settings(BaseSettings):
     def require_secret(self) -> None:
         if len(self.token_secret) < 32 or self.token_secret.startswith("CHANGE_ME"):
             raise RuntimeError("TOKEN_SECRET 必须是至少 32 字符的随机密钥")
+
+    def resolved_upload_dir(self) -> Path:
+        return Path(self.upload_dir) if self.upload_dir else BACKEND_DIR / "uploads"
