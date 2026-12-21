@@ -22,8 +22,7 @@ const themeMode = ref<ThemeMode>(getStoredTheme())
 const navItems = [
   { path: '/', label: '首页' },
   { path: '/clubs', label: '社团广场' },
-  { path: '/ai', label: 'AI 问答' },
-  { path: '/notifications', label: '消息' }
+  { path: '/ai', label: 'AI 问答' }
 ]
 
 const activePath = computed(() => (route.path.startsWith('/clubs') ? '/clubs' : route.path))
