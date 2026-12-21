@@ -1,15 +1,15 @@
 <script setup lang="ts">
 import { Calendar, OfficeBuilding, User } from '@element-plus/icons-vue'
-import { computed, onMounted, ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
 import {
   getNotifications,
-  getUnreadCount,
   markAllNotificationsRead,
   markNotificationRead
 } from '@/api/notification'
 import StateBlock from '@/components/StateBlock.vue'
+import { useNotificationStore } from '@/stores/notifications'
 import type { NotificationItem, NotificationType } from '@/types/notification'
 import type { PageResult } from '@/types/common'
 import { NOTIFICATION_TYPE_LABELS } from '@/utils/constants'
@@ -18,11 +18,13 @@ import { formatDateTime } from '@/utils/format'
 type TypeFilter = 'all' | NotificationType
 
 const router = useRouter()
+const notifications = useNotificationStore()
 
 const loading = ref(false)
 const errorMessage = ref('')
 const result = ref<PageResult<NotificationItem> | null>(null)
-const unreadCount = ref(0)
+const marking = ref(false)
+let loadRevision = 0
 
 const typeFilter = ref<TypeFilter>('all')
 const onlyUnread = ref(false)
@@ -36,31 +38,37 @@ const typeOptions: Array<{ value: TypeFilter; label: string }> = [
   { value: 'venue', label: NOTIFICATION_TYPE_LABELS.venue }
 ]
 
-const typeIcon = computed(() => ({
+const typeIcon = {
   application: User,
   activity: Calendar,
   venue: OfficeBuilding
-}))
+}
 
 async function loadData(): Promise<void> {
+  const revision = ++loadRevision
   loading.value = true
   errorMessage.value = ''
   try {
-    const [list, unread] = await Promise.all([
-      getNotifications({
-        type: typeFilter.value === 'all' ? undefined : typeFilter.value,
-        read: onlyUnread.value ? false : undefined,
-        page: page.value,
-        pageSize
-      }),
-      getUnreadCount()
-    ])
-    result.value = list
-    unreadCount.value = unread
+    const query = {
+      type: typeFilter.value === 'all' ? undefined : typeFilter.value,
+      read: onlyUnread.value ? false : undefined,
+      page: page.value,
+      pageSize
+    }
+    let list = await getNotifications(query)
+    if (revision !== loadRevision) return
+    const lastPage = Math.max(1, Math.ceil(list.total / pageSize))
+    if (page.value > lastPage) {
+      page.value = lastPage
+      list = await getNotifications({ ...query, page: lastPage })
+    }
+    if (revision === loadRevision) result.value = list
   } catch (error) {
-    errorMessage.value = error instanceof Error ? error.message : '加载失败'
+    if (revision === loadRevision) {
+      errorMessage.value = error instanceof Error ? error.message : '加载失败'
+    }
   } finally {
-    loading.value = false
+    if (revision === loadRevision) loading.value = false
   }
 }
 
@@ -82,28 +90,39 @@ function handlePageChange(next: number): void {
   void loadData()
 }
 
-async function markOneRead(item: NotificationItem): Promise<void> {
-  if (!item.read) {
-    await markNotificationRead(item.id)
-    item.read = true
-    unreadCount.value = Math.max(0, unreadCount.value - 1)
+async function handleClick(item: NotificationItem): Promise<void> {
+  if (marking.value) return
+  marking.value = true
+  try {
+    if (!item.read) {
+      await markNotificationRead(item.id)
+      await Promise.all([loadData(), notifications.refresh()])
+    }
+    if (item.link) void router.push(item.link)
+  } catch {
+    // 请求层已提示失败，保留原通知以便重试。
+  } finally {
+    marking.value = false
   }
 }
 
-async function handleClick(item: NotificationItem): Promise<void> {
-  await markOneRead(item)
-  if (item.link) void router.push(item.link)
-}
-
 async function markAllRead(): Promise<void> {
-  await markAllNotificationsRead()
-  result.value?.list.forEach((item) => {
-    item.read = true
-  })
-  unreadCount.value = 0
+  if (marking.value) return
+  marking.value = true
+  try {
+    await markAllNotificationsRead()
+    await Promise.all([loadData(), notifications.refresh()])
+  } catch {
+    // 请求层已提示失败，保留原通知以便重试。
+  } finally {
+    marking.value = false
+  }
 }
 
-onMounted(loadData)
+onMounted(() => {
+  void loadData()
+  void notifications.refresh()
+})
 </script>
 
 <template>
@@ -111,9 +130,9 @@ onMounted(loadData)
     <div class="notification-view__head">
       <div class="notification-view__title">
         <h2 class="notification-view__heading">消息通知</h2>
-        <el-badge v-if="unreadCount > 0" :value="unreadCount" type="danger" />
+        <el-badge v-if="notifications.unreadCount > 0" :value="notifications.unreadCount" type="danger" />
       </div>
-      <el-button text type="primary" :disabled="unreadCount === 0" @click="markAllRead">
+      <el-button text type="primary" :disabled="notifications.unreadCount === 0 || marking" @click="markAllRead">
         全部标为已读
       </el-button>
     </div>
@@ -141,7 +160,7 @@ onMounted(loadData)
           @click="handleClick(item)"
         >
           <span class="notification-list__icon">
-            <el-icon :component="typeIcon[item.type]" />
+            <el-icon><component :is="typeIcon[item.type]" /></el-icon>
           </span>
           <div class="notification-list__main">
             <div class="notification-list__title-row">
@@ -198,6 +217,7 @@ onMounted(loadData)
 
 .notification-view__tabs {
   flex: 1;
+  min-width: 0;
 }
 
 .notification-list {
@@ -288,5 +308,25 @@ onMounted(loadData)
 .notification-view__pagination {
   justify-content: center;
   margin-top: 24px;
+}
+@media (max-width: 540px) {
+  .notification-view__tabs {
+    flex-basis: 100%;
+  }
+
+  .notification-list__item {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 12px;
+  }
+
+  .notification-list__time {
+    flex-basis: 100%;
+    text-align: right;
+  }
+
+  .notification-list__content {
+    overflow-wrap: anywhere;
+  }
 }
 </style>
