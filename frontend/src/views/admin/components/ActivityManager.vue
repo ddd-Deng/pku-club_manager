@@ -47,6 +47,17 @@ function tagType(status: ActivityStatus): 'success' | 'warning' | 'info' {
   return 'info'
 }
 
+function canEdit(activity: Activity): boolean {
+  return (
+    (activity.status === 'draft' || activity.status === 'published') &&
+    Date.parse(activity.startTime) > Date.now()
+  )
+}
+
+function canPublish(activity: Activity): boolean {
+  return activity.status === 'draft' && Date.parse(activity.startTime) > Date.now()
+}
+
 async function load(): Promise<void> {
   loading.value = true
   errorMessage.value = ''
@@ -94,6 +105,11 @@ function openCreate(): void {
 }
 
 function openEdit(activity: Activity): void {
+  if (!canEdit(activity)) {
+    ElMessage.warning('仅未开始的草稿或已发布活动可以编辑')
+    void load()
+    return
+  }
   editingId.value = activity.id
   form.title = activity.title
   form.description = activity.description
@@ -132,6 +148,11 @@ async function submit(): Promise<void> {
 }
 
 async function changeStatus(activity: Activity, action: 'publish' | 'unpublish'): Promise<void> {
+  if (action === 'publish' && !canPublish(activity)) {
+    ElMessage.warning('当前状态或时间不允许发布活动')
+    await load()
+    return
+  }
   submitting.value = true
   try {
     if (action === 'publish') {
@@ -211,9 +232,11 @@ async function remove(activity: Activity): Promise<void> {
         </el-table-column>
         <el-table-column label="操作" width="220" fixed="right">
           <template #default="{ row }">
-            <el-button size="small" text type="primary" @click="openEdit(row)">编辑</el-button>
+            <el-button v-if="canEdit(row)" size="small" text type="primary" @click="openEdit(row)">
+              编辑
+            </el-button>
             <el-button
-              v-if="row.status === 'draft'"
+              v-if="canPublish(row)"
               size="small"
               text
               type="success"
