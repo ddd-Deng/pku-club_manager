@@ -62,9 +62,11 @@ mockRoute('POST', '/api/venue-reservations', (ctx) => {
       ? (ctx.data.items as unknown[]).filter((item): item is string => typeof item === 'string')
       : [],
     status: 'pending',
+    comment: null,
+    reviewedAt: null,
     createdAt: new Date().toISOString()
   }
-  mockDb.reservations.push(reservation)
+  mockDb.reservations.push({ ...reservation, userId: user.id })
   return reservation
 })
 
@@ -92,7 +94,28 @@ mockRoute('PUT', '/api/venue-reservations/:id', (ctx) => {
   if (action !== 'approve' && action !== 'reject') {
     throw new MockError(1003, 'action 只能为 approve 或 reject')
   }
+  const comment = readString(ctx.data, 'comment')
+  if (comment.length > 500) throw new MockError(1003, '审批意见不能超过 500 字')
   reservation.status = action === 'approve' ? 'approved' : 'rejected'
+  reservation.comment = comment || null
+  reservation.reviewedAt = new Date().toISOString()
+  if (action === 'reject') {
+    const venue = mockDb.venues.find((item) => item.id === reservation.venueId)
+    const slot = venue?.slots.find(
+      (item) => item.date === reservation.date && item.timeSlot === reservation.timeSlot
+    )
+    if (slot) slot.available = true
+  }
+  mockDb.notifications.push({
+    id: `nt-${crypto.randomUUID()}`,
+    userId: reservation.userId,
+    type: 'venue',
+    title: '场地预约审批反馈',
+    content: `「${reservation.venueName} ${reservation.date} ${reservation.timeSlot}」预约已${action === 'approve' ? '通过' : '被拒绝'}`,
+    read: false,
+    createdAt: reservation.reviewedAt,
+    link: '/admin'
+  })
   return reservation
 })
 

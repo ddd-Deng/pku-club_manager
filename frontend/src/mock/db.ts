@@ -439,6 +439,7 @@ export const mockDb = {
   reservations: [
     {
       id: 'vr-1',
+      userId: 'u-club',
       venueId: 'v-1',
       venueName: '大学生活动中心 305',
       clubId: 'c-1',
@@ -448,9 +449,11 @@ export const mockDb = {
       purpose: '摄影社例会与评片会',
       items: ['投影仪', '白板'],
       status: 'pending',
+      comment: null,
+      reviewedAt: null,
       createdAt: iso(-1)
     }
-  ] as VenueReservation[],
+  ] as (VenueReservation & { userId: string })[],
 
   kbDocuments: [
     {

@@ -115,6 +115,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '社长任命与更换', requiresAuth: true, roles: ['admin'] }
       },
       {
+        path: 'venue-reservations',
+        name: 'admin-venue-reservations',
+        component: () => import('@/views/admin/VenueReservationsView.vue'),
+        meta: { title: '场地预约审批', requiresAuth: true, roles: ['admin'] }
+      },
+      {
         path: 'knowledge',
         name: 'admin-knowledge',
         component: () => import('@/views/admin/KnowledgeView.vue'),

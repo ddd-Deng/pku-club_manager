@@ -59,6 +59,55 @@ function setup(storage = new Map()) {
   return { mockDb, call, login, dispatchMock, setToken }
 }
 
+test('only admins can review pending venue reservations and notify the applicant once', () => {
+  const { call, login } = setup()
+  const admin = login('admin')
+  const owner = login('2021002')
+  const student = login('2024001')
+  const url = '/api/venue-reservations'
+  const pending = () => call('GET', url, admin, {}, { status: 'pending' })
+  const feedback = () => call('GET', '/api/notifications', owner, {}, { type: 'venue' })
+  const count = feedback().total
+  const item = pending().list[0]
+  const review = (token, comment) =>
+    call('PUT', `${url}/${item.id}`, token, { action: 'approve', comment })
+  for (const token of [owner, student]) {
+    assert.throws(() => review(token), { code: 403 })
+  }
+  assert.throws(() => review(admin, '长'.repeat(501)), { code: 1003 })
+  assert.equal(pending().total, 1)
+  const result = review(admin, '  请按时归还物资  ')
+  assert.equal(result.status, 'approved')
+  assert.ok(result.reviewedAt)
+  assert.equal(pending().total, 0)
+  const approved = call('GET', url, owner, {}, { status: 'approved' })
+  assert.equal(approved.list[0].comment, '请按时归还物资')
+  assert.throws(() => review(admin), { code: 1410 })
+  assert.equal(feedback().total, count + 1)
+  assert.match(feedback().list[0].content, /已通过/)
+})
+
+for (const action of ['reject', 'approve']) {
+  test(`venue review: ${action} updates slot availability and review history`, () => {
+    const { call, login } = setup()
+    const owner = login('2021002')
+    const admin = login('admin')
+    const url = '/api/venue-reservations'
+    const venue = call('GET', '/api/venues', owner)[0]
+    const { date, timeSlot } = venue.slots.find((item) => item.available)
+    const book = () => call('POST', url, owner, { venueId: venue.id, date, timeSlot, purpose: '例会' })
+    const item = book()
+    assert.throws(book, { code: 1414 })
+    const comment = action === 'reject' ? '请调整时间' : undefined
+    call('PUT', `${url}/${item.id}`, admin, { action, comment })
+    const status = action === 'reject' ? 'rejected' : 'approved'
+    const history = call('GET', url, admin, {}, { status })
+    assert.equal(history.list[0].comment, comment ?? null)
+    if (action === 'reject') assert.equal(book().status, 'pending')
+    else assert.throws(book, { code: 1414 })
+  })
+}
+
 test('activity ranking uses recent registrations and deduplicated search visits', () => {
   const { call, mockDb, login } = setup()
   const token = login('2024001')

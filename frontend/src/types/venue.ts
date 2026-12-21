@@ -30,6 +30,8 @@ export interface VenueReservation {
   /** 随场地一起预约的物资 */
   items: string[]
   status: ReservationStatus
+  comment: string | null
+  reviewedAt: string | null
   createdAt: string
 }
 
