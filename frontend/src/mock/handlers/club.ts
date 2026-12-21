@@ -6,6 +6,7 @@ import type {
   ReviewApplicationPayload
 } from '@/types/club'
 
+import { activityHeat } from '../activityHeat'
 import { mockDb, type MockUser } from '../db'
 import {
   MockError,
@@ -50,6 +51,7 @@ function buildClubDetail(clubId: string, user: MockUser | null = null): ClubDeta
     recentActivities: mockDb.activities
       .filter((item) => item.clubId === clubId && item.status === 'published')
       .slice(0, 3)
+      .map((item) => ({ ...item, heatScore: activityHeat(item.id, Date.now()) }))
   }
 }
 

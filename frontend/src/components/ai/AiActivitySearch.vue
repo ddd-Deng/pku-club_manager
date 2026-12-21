@@ -179,7 +179,7 @@ onMounted(() => {
           <li v-for="a in result.list" :key="a.id">
             <router-link
               class="activity-search__item"
-              :to="{ name: 'activity-detail', params: { id: a.id } }"
+              :to="{ name: 'activity-detail', params: { id: a.id }, query: { from: 'search' } }"
             >
               <span class="activity-search__item-icon">
                 <Icon :icon="ICONS.calendar" />

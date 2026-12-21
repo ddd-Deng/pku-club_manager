@@ -142,6 +142,10 @@ class RecruitmentPayload(Payload):
     deadline: date
 
 
+class ActivityViewPayload(Payload):
+    from_search: bool = Field(default=False, strict=True)
+
+
 class ActivityFields(Payload):
     @field_validator("start_time", "end_time", check_fields=False)
     @classmethod

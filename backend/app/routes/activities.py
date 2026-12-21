@@ -3,6 +3,7 @@ from datetime import date, datetime, time, timedelta
 from fastapi import APIRouter, Query
 from sqlalchemy import or_, select
 
+from app.activity_heat import activities_with_heat, record_view
 from app.common import fail, ok, page_result, utcnow
 from app.models import Activity, Club, Member, Notification, Registration
 from app.platform_data import (
@@ -11,7 +12,7 @@ from app.platform_data import (
     live_activity,
     upcoming_activity_filter,
 )
-from app.schemas import ActivityPatch, ActivityPayload, ActivityStatus
+from app.schemas import ActivityPatch, ActivityPayload, ActivityStatus, ActivityViewPayload
 from app.security import CurrentUser, Db, OptionalUser, StudentUser, managed_club
 from app.serializers import activity_data, registration_count, registration_data
 
@@ -94,6 +95,36 @@ def upcoming(db: Db, limit: int = Query(5, ge=1, le=100)):
         .limit(limit)
     )
     return ok([activity_data(db, row) for row in rows])
+
+
+@router.get("/trending")
+def trending(db: Db, limit: int = Query(5, ge=1, le=100)):
+    now = utcnow()
+    query = (
+        activities_with_heat(now)
+        .add_columns(Club.name)
+        .join(Club, Club.id == Activity.club_id)
+        .where(live_activity(), Activity.status == "published", Activity.start_time > now)
+    )
+    query = query.order_by(
+        query.selected_columns.heat_score.desc(), Activity.start_time, Activity.id
+    ).limit(limit)
+    return ok(
+        [
+            {"id": item.id, "title": item.title, "clubName": club_name, "heatScore": score}
+            for item, score, club_name in db.execute(query)
+        ]
+    )
+
+
+@router.post("/{activity_id}/view")
+def view_activity(activity_id: str, payload: ActivityViewPayload, db: Db, user: CurrentUser):
+    now = utcnow()
+    item = find_activity(db, activity_id)
+    if item.status != "published" or item.start_time <= now:
+        fail(1410, "仅统计已发布且未开始的活动")
+    record_view(db, item.id, user.id, now, payload.from_search)
+    return ok()
 
 
 @router.get("/{activity_id}")

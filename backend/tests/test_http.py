@@ -32,8 +32,10 @@ def test_openapi_has_expected_operations():
         sum(
             len(set(value) & {"get", "post", "put", "delete"}) for value in schema["paths"].values()
         )
-        == 70
+        == 72
     )
+    assert set(schema["paths"]["/api/activities/trending"]) == {"get"}
+    assert set(schema["paths"]["/api/activities/{activity_id}/view"]) == {"post"}
     assert set(schema["paths"]["/api/uploads/image"]) == {"post"}
     assert set(schema["paths"]["/api/uploads/{filename}"]) == {"get"}
     assert "/api/clubs/{club_id}/recruitments" in schema["paths"]

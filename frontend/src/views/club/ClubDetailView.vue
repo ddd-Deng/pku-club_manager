@@ -219,11 +219,16 @@ function goProfile(): void {
   void router.push('/profile')
 }
 
-/** 近期活动排序：默认按开始时间，可切换为按报名热度 */
+/** 近期活动排序：默认按开始时间，可切换为近 72 小时综合热度 */
 const sortedActivities = computed(() => {
   const list = [...(club.value?.recentActivities ?? [])]
   if (activitySort.value === 'heat') {
-    return list.sort((a, b) => b.registeredCount - a.registeredCount)
+    return list.sort(
+      (a, b) =>
+        b.heatScore - a.heatScore ||
+        Date.parse(a.startTime) - Date.parse(b.startTime) ||
+        a.id.localeCompare(b.id)
+    )
   }
   return list.sort((a, b) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime())
 })

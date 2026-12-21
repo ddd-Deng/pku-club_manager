@@ -50,7 +50,8 @@ def test_mysql_schema_compiles_with_constraints():
         sql = str(CreateTable(table).compile(dialect=mysql.dialect()))
         assert "ENGINE=InnoDB" in sql
         assert "CHARSET=utf8mb4" in sql
-    assert len(Base.metadata.tables) == 20
+    assert len(Base.metadata.tables) == 21
+    assert "activity_views" in Base.metadata.tables
 
 
 def test_config_rejects_sqlite_and_example_secret():

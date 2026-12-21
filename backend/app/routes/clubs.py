@@ -3,6 +3,7 @@ from datetime import date
 from fastapi import APIRouter, Query
 from sqlalchemy import String, cast, or_, select
 
+from app.activity_heat import activities_with_heat
 from app.common import fail, iso, ok, page_result, plain_text, utcnow
 from app.models import Activity, Application, Club, Member, Notice, Notification, Recruitment, User
 from app.schemas import (
@@ -52,9 +53,9 @@ def detail(db: Db, club: Club, user: User | None = None) -> dict:
         )
     ]
     data["recentActivities"] = [
-        activity_data(db, item)
-        for item in db.scalars(
-            select(Activity)
+        {**activity_data(db, item), "heatScore": score}
+        for item, score in db.execute(
+            activities_with_heat(utcnow())
             .where(
                 Activity.club_id == club.id,
                 Activity.status == "published",

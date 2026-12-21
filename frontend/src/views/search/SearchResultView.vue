@@ -113,7 +113,7 @@ function gotoDetail(hit: SearchHit): void {
   if (hit.type === 'club') {
     void router.push({ name: 'club-detail', params: { id: hit.id } })
   } else {
-    void router.push({ name: 'activity-detail', params: { id: hit.id } })
+    void router.push({ name: 'activity-detail', params: { id: hit.id }, query: { from: 'search' } })
   }
 }
 
