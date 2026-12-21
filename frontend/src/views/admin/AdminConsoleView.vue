@@ -44,7 +44,7 @@ const clubName = ref('')
         <ApplicationReviewPanel :club-id="managedClubId" />
       </el-tab-pane>
       <el-tab-pane label="成员权限管理" name="member">
-        <MemberManager :club-id="managedClubId" />
+        <MemberManager v-if="activeTab === 'member'" :key="managedClubId" :club-id="managedClubId" />
       </el-tab-pane>
       <el-tab-pane label="场地物资预约" name="venue">
         <VenueReservationPanel />

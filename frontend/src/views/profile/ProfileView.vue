@@ -326,7 +326,7 @@ async function submitPassword(): Promise<void> {
       </div>
     </StateBlock>
 
-    <el-dialog v-model="editVisible" title="编辑个人资料" width="420px">
+    <el-dialog v-model="editVisible" title="编辑个人资料" width="min(420px, calc(100% - 32px))">
       <el-form label-position="top" @submit.prevent="saveProfile">
         <el-form-item label="姓名">
           <el-input v-model="editForm.name" maxlength="100" placeholder="真实姓名" />
@@ -346,7 +346,7 @@ async function submitPassword(): Promise<void> {
       </template>
     </el-dialog>
 
-    <el-dialog v-model="passwordVisible" title="修改密码" width="420px">
+    <el-dialog v-model="passwordVisible" title="修改密码" width="min(420px, calc(100% - 32px))">
       <el-alert
         class="profile__password-tip"
         type="info"
@@ -384,7 +384,7 @@ async function submitPassword(): Promise<void> {
 
 .profile__layout {
   display: grid;
-  grid-template-columns: 320px 1fr;
+  grid-template-columns: 320px minmax(0, 1fr);
   gap: 16px;
   align-items: start;
 }
@@ -417,8 +417,14 @@ async function submitPassword(): Promise<void> {
   margin-bottom: 16px;
 }
 
+.profile__side,
+.profile__main {
+  min-width: 0;
+}
+
 .profile__actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
@@ -456,7 +462,7 @@ async function submitPassword(): Promise<void> {
 
 @media (max-width: 992px) {
   .profile__layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 </style>

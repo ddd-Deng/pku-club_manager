@@ -565,7 +565,7 @@ const relationTip = computed(() => {
   top: 60px;
   right: 16px;
   z-index: 3;
-  width: 300px;
+  width: min(300px, calc(100% - 32px));
   padding: 14px;
   color: var(--app-color-text);
   background: var(--app-color-surface);
@@ -740,7 +740,7 @@ const relationTip = computed(() => {
 
 .club-detail__grid {
   display: grid;
-  grid-template-columns: 2fr 1fr;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
   gap: 16px;
   align-items: start;
 }
@@ -843,8 +843,10 @@ const relationTip = computed(() => {
 .club-detail__edit-bar {
   position: fixed;
   right: 24px;
-  bottom: 24px;
-  z-index: 90;
+  bottom: 84px;
+  z-index: 101;
+  max-width: calc(100% - 48px);
+  flex-wrap: wrap;
   display: flex;
   gap: 12px;
   align-items: center;
@@ -866,11 +868,36 @@ const relationTip = computed(() => {
 
 @media (max-width: 992px) {
   .club-detail__grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .club-detail__banner-main {
     flex-wrap: wrap;
+  }
+}
+@media (max-width: 540px) {
+  .club-detail__banner {
+    padding: 20px 16px;
+  }
+
+  .club-detail__banner-tools {
+    position: static;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    margin-bottom: 12px;
+  }
+
+  .club-detail__banner-main {
+    gap: 12px;
+  }
+
+  .club-detail__edit-bar {
+    right: 16px;
+    max-width: calc(100% - 32px);
+  }
+
+  .club-detail__edit-hint {
+    flex-basis: 100%;
   }
 }
 </style>

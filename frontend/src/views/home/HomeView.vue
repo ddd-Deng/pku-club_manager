@@ -450,6 +450,8 @@ onMounted(loadData)
 
 .home-section__head {
   display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
   align-items: center;
   justify-content: space-between;
   margin-bottom: 16px;
@@ -478,13 +480,13 @@ onMounted(loadData)
 
 .home-section__activity-card {
   flex: 0 0 auto;
-  width: 340px;
+  width: min(340px, 100%);
   scroll-snap-align: start;
 }
 
 @media (max-width: 992px) {
   .home-hero__inner {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .home-hero__title {
