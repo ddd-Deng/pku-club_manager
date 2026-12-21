@@ -23,6 +23,10 @@ export interface Activity {
   type: string
 }
 
+export interface TrendingActivity extends Pick<Activity, 'id' | 'title' | 'clubName'> {
+  heatScore: number
+}
+
 /** 活动列表查询参数 */
 export interface ActivityQuery extends PageQuery {
   keyword?: string

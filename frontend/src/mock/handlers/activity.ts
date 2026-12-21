@@ -1,6 +1,7 @@
 import type { Activity, ActivityRegistration } from '@/types/activity'
 import { PUBLIC_ACTIVITY_STATUSES } from '@/utils/constants'
 
+import { activityHeat, recordView } from '../activityHeat'
 import { mockDb } from '../db'
 import {
   MockError,
@@ -62,6 +63,45 @@ mockRoute('GET', '/api/activities/upcoming', () => {
     .filter((item) => item.status === 'published' && item.startTime >= now)
     .sort((a, b) => a.startTime.localeCompare(b.startTime))
     .slice(0, 5)
+})
+
+mockRoute('GET', '/api/activities/trending', (ctx) => {
+  const now = Date.now()
+  const limit = Number(ctx.params.limit ?? 5)
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+    throw new MockError(1003, '榜单数量应为 1 到 100 的整数')
+  }
+  return mockDb.activities
+    .filter((item) => item.status === 'published' && Date.parse(item.startTime) > now)
+    .map(({ id, title, clubName, startTime }) => ({
+      id,
+      title,
+      clubName,
+      startTime,
+      heatScore: activityHeat(id, now)
+    }))
+    .sort(
+      (a, b) =>
+        b.heatScore - a.heatScore ||
+        Date.parse(a.startTime) - Date.parse(b.startTime) ||
+        a.id.localeCompare(b.id)
+    )
+    .slice(0, limit)
+    .map(({ id, title, clubName, heatScore }) => ({ id, title, clubName, heatScore }))
+})
+
+mockRoute('POST', '/api/activities/:id/view', (ctx) => {
+  const user = requireAuth(ctx)
+  const item = findActivity(ctx.pathParams.id)
+  const now = Date.now()
+  if (item.status !== 'published' || Date.parse(item.startTime) <= now) {
+    throw new MockError(1410, '仅统计已发布且未开始的活动')
+  }
+  if (ctx.data.fromSearch !== undefined && typeof ctx.data.fromSearch !== 'boolean') {
+    throw new MockError(1003, '搜索来源必须是布尔值')
+  }
+  recordView(item.id, user.id, ctx.data.fromSearch === true, now)
+  return null
 })
 
 mockRoute('GET', '/api/activities/:id', (ctx) => findActivity(ctx.pathParams.id))

@@ -135,6 +135,22 @@ class Activity(Record, Base):
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime)
 
 
+class ActivityView(Base):
+    __tablename__ = "activity_views"
+    __table_args__ = (
+        UniqueConstraint("activity_id", "user_id", "view_date", name="uq_activity_view_day"),
+        Index("ix_activity_views_time_activity", "viewed_at", "activity_id"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    activity_id: Mapped[str] = mapped_column(ForeignKey("activities.id"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    view_date: Mapped[date] = mapped_column(Date)
+    viewed_at: Mapped[datetime] = mapped_column(DateTime().with_variant(DATETIME(fsp=6), "mysql"))
+    searched_at: Mapped[datetime | None] = mapped_column(
+        DateTime().with_variant(DATETIME(fsp=6), "mysql")
+    )
+
+
 class Registration(Record, Base):
     __tablename__ = "registrations"
     __table_args__ = (
@@ -144,6 +160,9 @@ class Registration(Record, Base):
     activity_id: Mapped[str] = mapped_column(ForeignKey("activities.id"), index=True)
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
     status: Mapped[str] = mapped_column(String(20), default="registered")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime().with_variant(DATETIME(fsp=6), "mysql"), default=utcnow
+    )
 
 
 class Notification(Record, Base):

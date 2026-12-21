@@ -2,7 +2,8 @@ import type {
   Activity,
   ActivityPayload,
   ActivityQuery,
-  ActivityRegistration
+  ActivityRegistration,
+  TrendingActivity
 } from '@/types/activity'
 import type { PageResult } from '@/types/common'
 
@@ -20,6 +21,24 @@ export function getActivities(query: ActivityQuery = {}): Promise<PageResult<Act
 /** 近期活动 / 首页活动预告 */
 export function getUpcomingActivities(): Promise<Activity[]> {
   return request<Activity[]>({ method: 'GET', url: '/api/activities/upcoming' })
+}
+
+export function getTrendingActivities(limit = 5): Promise<TrendingActivity[]> {
+  return request({
+    method: 'GET',
+    url: '/api/activities/trending',
+    params: { limit },
+    silent: true
+  })
+}
+
+export function recordActivityView(id: string, fromSearch: boolean): Promise<null> {
+  return request({
+    method: 'POST',
+    url: `/api/activities/${encodeURIComponent(id)}/view`,
+    data: { fromSearch },
+    silent: true
+  })
 }
 
 /** 活动详情 */

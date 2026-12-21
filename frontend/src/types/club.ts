@@ -30,7 +30,7 @@ export interface ClubNotice {
 export interface ClubDetail extends Club {
   introduction: string
   notices: ClubNotice[]
-  recentActivities: Activity[]
+  recentActivities: (Activity & { heatScore: number })[]
   /** 我与该社团的关系；未登录为 null，列表接口不返回该字段 */
   myStatus: ClubRelation | null
 }

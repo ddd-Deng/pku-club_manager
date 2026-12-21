@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { ArrowLeft, Location, Timer } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { computed, onMounted, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import {
   cancelRegistration,
   getActivityDetail,
+  recordActivityView,
   registerActivity
 } from '@/api/activity'
 import StateBlock from '@/components/StateBlock.vue'
@@ -42,19 +43,41 @@ const primaryAction = computed(() => {
   return { label: '立即报名', kind: 'register' as const }
 })
 
-async function loadActivity(): Promise<void> {
+async function loadActivity(): Promise<Activity | undefined> {
+  const id = activityId.value
   loading.value = true
   errorMessage.value = ''
   try {
-    activity.value = await getActivityDetail(activityId.value)
+    const item = await getActivityDetail(id)
+    if (id !== activityId.value) return
+    activity.value = item
+    return item
   } catch (error) {
-    errorMessage.value = error instanceof Error ? error.message : '加载失败'
+    if (id === activityId.value) {
+      errorMessage.value = error instanceof Error ? error.message : '加载失败'
+    }
   } finally {
-    loading.value = false
+    if (id === activityId.value) loading.value = false
   }
 }
 
-onMounted(loadActivity)
+// 只在进入详情页时上报。报名和取消报名后的数据刷新不会触发这里。
+async function openActivity(): Promise<void> {
+  if (route.name !== 'activity-detail') return
+  const fromSearch = route.query.from === 'search'
+  const item = await loadActivity()
+  if (
+    item?.status === 'published' &&
+    userStore.isLoggedIn &&
+    Date.parse(item.startTime) > Date.now()
+  ) {
+    void recordActivityView(item.id, fromSearch).catch(() => {
+      // 统计失败不影响查看详情和报名。
+    })
+  }
+}
+
+watch(activityId, openActivity, { immediate: true })
 
 function goBack(): void {
   if (activity.value) {
@@ -120,7 +143,7 @@ function handlePrimary(): void {
       返回社团详情
     </el-button>
 
-    <StateBlock :loading="loading" :error="errorMessage" @retry="loadActivity">
+    <StateBlock :loading="loading" :error="errorMessage" @retry="openActivity">
       <template v-if="activity">
         <el-card class="activity-detail__card" shadow="never">
           <div class="activity-detail__head">

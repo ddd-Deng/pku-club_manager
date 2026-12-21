@@ -1,16 +1,16 @@
 <script setup lang="ts">
 import { Icon } from '@iconify/vue'
-import { computed, onMounted, ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
-import { getActivities } from '@/api/activity'
+import { getActivities, getTrendingActivities } from '@/api/activity'
 import { getClubs } from '@/api/club'
 import ActivityCard from '@/components/ActivityCard.vue'
 import CardScroller from '@/components/CardScroller.vue'
 import ClubCard from '@/components/ClubCard.vue'
 import StateBlock from '@/components/StateBlock.vue'
 import { ICONS } from '@/icons'
-import type { Activity } from '@/types/activity'
+import type { Activity, TrendingActivity } from '@/types/activity'
 import type { Club } from '@/types/club'
 
 /** 心情关键词：点击后带一句自然语言进入 AI 找活动，由 AI 解析并匹配 */
@@ -26,19 +26,30 @@ const router = useRouter()
 
 const clubs = ref<Club[]>([])
 const activities = ref<Activity[]>([])
-const trending = ref<Activity[]>([])
+const trendingList = ref<TrendingActivity[]>([])
+const rankingFailed = ref(false)
+const rankingLoading = ref(true)
 const clubsTotal = ref(0)
 const activitiesTotal = ref(0)
-const heatTotal = ref(0)
 const loading = ref(true)
 const errorMessage = ref('')
 
-/** 热度榜：取最近 30 条公开活动，按报名人数（参与热度）降序，取前 5 */
-const trendingList = computed(() => trending.value.slice(0, 5))
+async function loadRanking(): Promise<void> {
+  rankingLoading.value = true
+  rankingFailed.value = false
+  try {
+    trendingList.value = await getTrendingActivities()
+  } catch {
+    rankingFailed.value = true
+  } finally {
+    rankingLoading.value = false
+  }
+}
 
 async function loadData(): Promise<void> {
   loading.value = true
   errorMessage.value = ''
+  void loadRanking()
   try {
     const [clubPage, activityFeed] = await Promise.all([
       getClubs({ page: 1, pageSize: 12 }),
@@ -47,8 +58,6 @@ async function loadData(): Promise<void> {
     clubs.value = clubPage.list
     clubsTotal.value = clubPage.total
     activitiesTotal.value = activityFeed.total
-    heatTotal.value = activityFeed.list.reduce((sum, item) => sum + item.registeredCount, 0)
-    trending.value = [...activityFeed.list].sort((a, b) => b.registeredCount - a.registeredCount)
     // 近期活动：未来的按开始时间从近到远，最多取 12 条供滑动浏览
     const now = Date.now()
     const upcoming = activityFeed.list.filter((item) => new Date(item.startTime).getTime() >= now)
@@ -110,8 +119,8 @@ onMounted(loadData)
               <span>活动总数</span>
             </div>
             <div class="home-stat">
-              <strong>{{ heatTotal }}</strong>
-              <span>报名热度</span>
+              <strong>{{ trendingList[0]?.heatScore ?? '—' }}</strong>
+              <span>榜首热度</span>
             </div>
           </div>
         </div>
@@ -121,9 +130,9 @@ onMounted(loadData)
             <div class="home-ranking__head">
               <h3>
                 <Icon :icon="ICONS.fire" class="home-ranking__fire" />
-                大家都在关注
+                活动热度榜
               </h3>
-              <span>按参与热度</span>
+              <span title="有效报名 × 10 + 访问 × 1 + 搜索进入 × 2">近 72 小时</span>
             </div>
             <ol v-if="trendingList.length" class="home-ranking__list">
               <li
@@ -138,12 +147,17 @@ onMounted(loadData)
                 <div class="home-ranking__body">
                   <span class="home-ranking__title">{{ item.title }}</span>
                   <span class="home-ranking__meta">
-                    {{ item.clubName }} · {{ item.registeredCount }} 人报名
+                    {{ item.clubName }}
                   </span>
                 </div>
+                <strong class="home-ranking__score">{{ item.heatScore }} 热度</strong>
               </li>
             </ol>
-            <div v-else class="home-ranking__empty">暂无活动数据</div>
+            <div v-else-if="rankingLoading" class="home-ranking__empty">加载中…</div>
+            <el-button v-else-if="rankingFailed" text @click="loadRanking"
+              >加载失败，点击重试</el-button
+            >
+            <div v-else class="home-ranking__empty">暂无上榜活动</div>
           </div>
         </aside>
       </div>
@@ -421,6 +435,14 @@ onMounted(loadData)
 
 .home-ranking__body {
   min-width: 0;
+}
+
+.home-ranking__score {
+  flex-shrink: 0;
+  margin-left: auto;
+  font-size: 13px;
+  color: var(--app-color-primary);
+  font-variant-numeric: tabular-nums;
 }
 
 .home-ranking__title {

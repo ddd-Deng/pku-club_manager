@@ -59,6 +59,28 @@ function setup(storage = new Map()) {
   return { mockDb, call, login, dispatchMock, setToken }
 }
 
+test('activity ranking uses recent registrations and deduplicated search visits', () => {
+  const { call, mockDb, login } = setup()
+  const token = login('2024001')
+  const item = mockDb.activities.find((a) => a.id === 'a-1')
+  item.startTime = new Date(Date.now() + 86400000).toISOString()
+  item.status = 'published'
+  const view = (fromSearch) => call('POST', '/api/activities/a-1/view', token, { fromSearch })
+  const top = () => call('GET', '/api/activities/trending', '', {}, { limit: 1 })[0]
+  assert.equal(top().heatScore, 10)
+  view(false)
+  view(false)
+  assert.equal(top().heatScore, 11)
+  view(true)
+  view(true)
+  view(false)
+  assert.equal(top().heatScore, 13)
+  mockDb.registrations[0].createdAt = new Date(Date.now() - 73 * 3600000).toISOString()
+  assert.equal(top().heatScore, 3)
+  item.status = 'unpublished'
+  assert.notEqual(top()?.id, item.id)
+})
+
 test('public search filters activities by club category and Beijing dates before paging', () => {
   const { call, mockDb, login } = setup()
   const activity = mockDb.activities[0]
