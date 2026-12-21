@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ArrowLeft, Document, User } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
-import { computed, onMounted, reactive, ref, type CSSProperties } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, watch, type CSSProperties } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { getClubDetail, updateClub } from '@/api/club'
@@ -19,6 +19,8 @@ const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
 const clubId = computed(() => String(route.params.id))
+// 同一详情页可能在请求途中切换社团，甚至切回原社团。只接受本次加载的结果。
+let revision = 0
 
 const loading = ref(false)
 const errorMessage = ref('')
@@ -96,6 +98,9 @@ async function resolveImage(value: string, filename: string): Promise<string> {
 }
 
 async function saveEdit(): Promise<void> {
+  if (!editing.value || saving.value || club.value?.id !== clubId.value) return
+  const id = club.value.id
+  const version = revision
   if (!draft.name.trim()) {
     ElMessage.warning('社团名称不能为空')
     return
@@ -106,7 +111,8 @@ async function saveEdit(): Promise<void> {
       resolveImage(draft.logo, 'avatar.png'),
       resolveImage(draft.cover, 'cover.png')
     ])
-    club.value = await updateClub(clubId.value, {
+    if (version !== revision) return
+    const updated = await updateClub(id, {
       name: draft.name.trim(),
       category: draft.category,
       logo,
@@ -115,13 +121,14 @@ async function saveEdit(): Promise<void> {
       introduction: draft.introduction,
       tags: [...draft.tags]
     })
-    editing.value = false
-    imageEditorField.value = null
+    if (version !== revision) return
+    club.value = updated
+    cancelEdit()
     ElMessage.success('社团资料已保存')
   } catch {
     // 请求层已统一提示错误
   } finally {
-    saving.value = false
+    if (version === revision) saving.value = false
   }
 }
 
@@ -159,9 +166,10 @@ function handleFileChange(event: Event): void {
     ElMessage.warning('图片不能超过 2MB')
     return
   }
+  const version = revision
   const reader = new FileReader()
   reader.onload = () => {
-    if (imageEditorField.value) {
+    if (version === revision && imageEditorField.value) {
       draft[imageEditorField.value] = String(reader.result)
       imageEditorField.value = null
     }
@@ -188,31 +196,46 @@ function removeTag(tag: string): void {
 /* ---------- 数据加载与既有逻辑 ---------- */
 /** 数据加载：统一三态，失败交给 StateBlock 展示并提供重试 */
 async function loadClub(): Promise<void> {
+  const version = ++revision
+  if (route.name !== 'club-detail') return
+  cancelEdit()
+  saving.value = false
+  tagInput.value = ''
+  imageUrlInput.value = ''
+  activitySort.value = 'time'
+  club.value = null
   loading.value = true
   errorMessage.value = ''
   try {
-    club.value = await getClubDetail(clubId.value)
-    editing.value = false
+    const detail = await getClubDetail(clubId.value, true)
+    if (version !== revision) return
+    club.value = detail
     // 关系状态改成一次性轻提示，不再常驻页面顶部
     const tip = relationTip.value
     if (tip) {
       ElMessage({ type: tip.type, message: tip.title, showClose: true, duration: 3000 })
     }
   } catch (error) {
-    errorMessage.value = error instanceof Error ? error.message : '加载失败'
+    if (version === revision) {
+      errorMessage.value = error instanceof Error ? error.message : '加载失败'
+    }
   } finally {
-    loading.value = false
+    if (version === revision) loading.value = false
   }
 }
 
-onMounted(loadClub)
+watch(clubId, loadClub, { immediate: true })
+onBeforeUnmount(() => {
+  revision++
+})
 
 function goBack(): void {
   void router.push('/clubs')
 }
 
 function goApply(): void {
-  void router.push(`/clubs/${clubId.value}/apply`)
+  if (club.value?.id !== clubId.value) return
+  void router.push({ name: 'club-apply', params: { id: club.value.id } })
 }
 
 function goProfile(): void {
