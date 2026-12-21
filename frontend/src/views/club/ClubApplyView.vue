@@ -24,7 +24,7 @@ const submitting = ref(false)
 /** 已是成员或申请审核中时禁止重复提交（后端同样以 1409 兜底，避免刷单式重复请求） */
 const blockedTip = computed(() => {
   const status = club.value?.myStatus
-  if (status === 'member' || status === 'approved') {
+  if (status === 'member') {
     return `你已加入${club.value?.name ?? '该社团'}，无需重复提交申请。`
   }
   if (status === 'pending') {
