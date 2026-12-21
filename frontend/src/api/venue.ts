@@ -14,7 +14,7 @@ export function getVenues(): Promise<Venue[]> {
   return request<Venue[]>({ method: 'GET', url: '/api/venues' })
 }
 
-/** 提交场地 / 物资预约（社长 / 管理员） */
+/** 提交场地 / 物资预约（社长） */
 export function createReservation(payload: CreateReservationPayload): Promise<VenueReservation> {
   return request<VenueReservation>({
     method: 'POST',

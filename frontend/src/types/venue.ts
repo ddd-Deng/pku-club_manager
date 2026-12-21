@@ -31,6 +31,8 @@ export interface VenueReservation {
   items: string[]
   status: ReservationStatus
   createdAt: string
+  comment?: string | null
+  reviewedAt?: string | null
 }
 
 export interface CreateReservationPayload {

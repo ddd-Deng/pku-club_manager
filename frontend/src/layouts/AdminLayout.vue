@@ -48,6 +48,9 @@ async function handleLogout(): Promise<void> {
         <el-menu-item v-if="userStore.role === 'admin'" index="/admin/presidents">
           <el-icon><OfficeBuilding /></el-icon><span>任命／更换社长</span>
         </el-menu-item>
+        <el-menu-item v-if="userStore.role === 'admin'" index="/admin/venue-reservations">
+          <el-icon><OfficeBuilding /></el-icon><span>场地物资审批</span>
+        </el-menu-item>
         <el-menu-item v-if="userStore.role === 'admin'" index="/admin/knowledge">
           <el-icon><Document /></el-icon><span>知识库管理</span>
         </el-menu-item>

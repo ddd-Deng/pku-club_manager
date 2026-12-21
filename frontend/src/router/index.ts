@@ -121,6 +121,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '知识库管理', requiresAuth: true, roles: ['admin'] }
       },
       {
+        path: 'venue-reservations',
+        name: 'admin-venue-reservations',
+        component: () => import('@/views/admin/VenueApprovalView.vue'),
+        meta: { title: '场地物资审批', requiresAuth: true, roles: ['admin'] }
+      },
+      {
         path: 'ai-audit-logs',
         name: 'admin-ai-audit-logs',
         component: () => import('@/views/admin/AiAuditView.vue'),

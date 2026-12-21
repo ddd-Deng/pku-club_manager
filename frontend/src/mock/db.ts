@@ -443,14 +443,15 @@ export const mockDb = {
       venueName: '大学生活动中心 305',
       clubId: 'c-1',
       clubName: '摄影社',
-      date: iso(4).slice(0, 10),
+      userId: 'u-club',
+      date: iso(1).slice(0, 10),
       timeSlot: '19:00-21:00',
       purpose: '摄影社例会与评片会',
       items: ['投影仪', '白板'],
       status: 'pending',
       createdAt: iso(-1)
     }
-  ] as VenueReservation[],
+  ] as (VenueReservation & { userId: string })[],
 
   kbDocuments: [
     {
