@@ -24,6 +24,8 @@ const compiled = await build({
     contents: `export { createPinia, setActivePinia } from 'pinia';
     export { useAiChatStore } from './src/stores/aiChat';
     export { useUserStore } from './src/stores/user';
+    export { useNotificationStore } from './src/stores/notifications';
+    export { markAllNotificationsRead } from './src/api/notification';
     export { chatErrorMessage } from './src/api/ai';
     export { ApiError } from './src/api/request';
     export { checkKbFile } from './src/utils/kbFile';
@@ -368,4 +370,26 @@ test('the club list reference is labelled as such and links to the club plaza', 
   const list = { type: 'club_list', id: 'club-directory', title: '全部社团名单' }
   assert.equal(referenceText(list), '社团名单｜全部社团名单')
   assert.deepEqual(referenceRoute(list), { name: 'club-plaza' })
+})
+
+
+test('notification count refreshes after reads and resets immediately on account changes', async () => {
+  const { user, useNotificationStore, markAllNotificationsRead } = await setup()
+  const notices = useNotificationStore()
+  await notices.refresh()
+  assert.equal(notices.unreadCount, 1)
+  await markAllNotificationsRead()
+  await notices.refresh()
+  assert.equal(notices.unreadCount, 0)
+
+  await user.login({ account: '2021002', password: '123456' })
+  await notices.refresh()
+  assert.equal(notices.unreadCount, 1)
+
+  const previousAccountRefresh = notices.refresh()
+  // Synchronous store reset invalidates in-flight reads from the old account.
+  user.reset()
+  assert.equal(notices.unreadCount, 0)
+  await previousAccountRefresh
+  assert.equal(notices.unreadCount, 0)
 })

@@ -19,6 +19,7 @@ from app.serializers import (
     application_data,
     club_data,
     club_relation,
+    clubs_data,
     member_data,
 )
 
@@ -106,7 +107,8 @@ def list_clubs(
             query.order_by(Club.created_at, Club.id),
             page,
             pageSize,
-            lambda item: club_data(db, item),
+            lambda rows: clubs_data(db, rows),
+            batch=True,
         )
     )
 
@@ -119,7 +121,7 @@ def categories():
 @router.get("/recommended")
 def recommended(db: Db, limit: int = Query(4, ge=1, le=100)):
     rows = db.scalars(select(Club).order_by(Club.created_at, Club.id).limit(limit))
-    return ok([club_data(db, row) for row in rows])
+    return ok(clubs_data(db, rows.all()))
 
 
 @router.get("/{club_id}")

@@ -50,11 +50,11 @@ def ok(data: Any = None, message: str = "ok") -> dict:
     return {"code": 0, "message": message, "data": data}
 
 
-def page_result(db: Session, query, page: int, page_size: int, serializer) -> dict:
+def page_result(db: Session, query, page: int, page_size: int, serializer, *, batch=False) -> dict:
     total = db.scalar(select(func.count()).select_from(query.order_by(None).subquery()))
     rows = db.scalars(query.offset((page - 1) * page_size).limit(page_size)).all()
     return {
-        "list": [serializer(row) for row in rows],
+        "list": serializer(rows) if batch else [serializer(row) for row in rows],
         "total": total,
         "page": page,
         "pageSize": page_size,

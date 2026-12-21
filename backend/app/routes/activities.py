@@ -13,7 +13,7 @@ from app.platform_data import (
 )
 from app.schemas import ActivityPatch, ActivityPayload, ActivityStatus
 from app.security import CurrentUser, Db, OptionalUser, StudentUser, managed_club
-from app.serializers import activity_data, registration_count, registration_data
+from app.serializers import activities_data, activity_data, registration_count, registration_data
 
 router = APIRouter(prefix="/api/activities", tags=["活动"])
 
@@ -80,7 +80,8 @@ def activities(
             query.order_by(Activity.start_time, Activity.id),
             page,
             pageSize,
-            lambda item: activity_data(db, item, user),
+            lambda rows: activities_data(db, rows, user),
+            batch=True,
         )
     )
 
@@ -93,7 +94,7 @@ def upcoming(db: Db, limit: int = Query(5, ge=1, le=100)):
         .order_by(Activity.start_time, Activity.id)
         .limit(limit)
     )
-    return ok([activity_data(db, row) for row in rows])
+    return ok(activities_data(db, rows.all()))
 
 
 @router.get("/{activity_id}")

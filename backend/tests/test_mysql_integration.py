@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
 
 from app.common import utcnow
 from app.jobs import finish_activities
@@ -416,3 +416,38 @@ def test_rejection_retry_and_isolation(client, sessions, tokens):
         ).json()["code"]
         == 1404
     )
+
+
+def test_list_serialization_batches_counts_and_preserves_personal_state(client, sessions, tokens):
+    student = headers(tokens["student"])
+    owner = headers(tokens["owner"])
+    success(client.post("/api/activities/a-1/registrations", headers=student))
+    engine = sessions.kw["bind"]
+    statements = []
+
+    def count_selects(conn, cursor, statement, parameters, context, executemany):
+        if statement.lstrip().upper().startswith("SELECT"):
+            statements.append(statement)
+
+    event.listen(engine, "before_cursor_execute", count_selects)
+    try:
+        for path in ("/api/clubs?pageSize=8", "/api/activities?pageSize=8"):
+            statements.clear()
+            result = success(client.get(path))
+            assert len(result["list"]) == 8
+            assert len(statements) <= 4
+    finally:
+        event.remove(engine, "before_cursor_execute", count_selects)
+
+    clubs = success(client.get("/api/clubs?pageSize=8"))["list"]
+    assert {row["id"]: row["memberCount"] for row in clubs}["c-1"] == 1
+    for authorization, expected_registered in ((student, True), (owner, False), ({}, False)):
+        rows = success(client.get("/api/activities?pageSize=8", headers=authorization))["list"]
+        matching = next(row for row in rows if row["id"] == "a-1")
+        assert matching["registeredCount"] == 1
+        assert matching["registered"] is expected_registered
+        assert matching["clubName"] == "摄影社"
+    success(client.delete("/api/activities/a-1/registrations", headers=student))
+    upcoming = success(client.get("/api/activities/upcoming?limit=8"))
+    row = next(item for item in upcoming if item["id"] == "a-1")
+    assert row["registeredCount"] == 0 and row["registered"] is False

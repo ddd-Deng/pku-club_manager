@@ -4,9 +4,9 @@ import { Icon } from '@iconify/vue'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
-import { getUnreadCount } from '@/api/notification'
 import AiFloatingWidget from '@/components/ai/AiFloatingWidget.vue'
 import { ICONS } from '@/icons'
+import { useNotificationStore } from '@/stores/notifications'
 import { useUserStore } from '@/stores/user'
 import { ROLE_LABELS } from '@/utils/constants'
 import { getStoredTheme, toggleTheme, type ThemeMode } from '@/utils/theme'
@@ -15,7 +15,7 @@ const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
 
-const unreadCount = ref(0)
+const notifications = useNotificationStore()
 const searchKeyword = ref('')
 const themeMode = ref<ThemeMode>(getStoredTheme())
 
@@ -27,18 +27,6 @@ const navItems = [
 
 const activePath = computed(() => (route.path.startsWith('/clubs') ? '/clubs' : route.path))
 const roleLabel = computed(() => (userStore.role ? ROLE_LABELS[userStore.role] : ''))
-
-async function refreshUnread(): Promise<void> {
-  if (!userStore.isLoggedIn) {
-    unreadCount.value = 0
-    return
-  }
-  try {
-    unreadCount.value = await getUnreadCount()
-  } catch {
-    unreadCount.value = 0
-  }
-}
 
 function submitSearch(): void {
   const keyword = searchKeyword.value.trim()
@@ -63,12 +51,12 @@ function handleCommand(command: string): void {
 
 async function handleLogout(): Promise<void> {
   await userStore.logout()
-  await refreshUnread()
   void router.push('/login')
 }
 
-onMounted(refreshUnread)
-watch(() => userStore.isLoggedIn, refreshUnread)
+onMounted(() => notifications.refresh())
+watch(() => userStore.token, () => void notifications.refresh())
+watch(() => route.path, () => void notifications.refresh())
 </script>
 
 <template>
@@ -111,12 +99,12 @@ watch(() => userStore.isLoggedIn, refreshUnread)
             </el-button>
           </el-tooltip>
 
-          <el-badge :value="unreadCount" :hidden="unreadCount === 0">
-            <el-button :icon="Bell" circle @click="goNotifications" />
+          <el-badge :value="notifications.unreadCount" :hidden="notifications.unreadCount === 0">
+            <el-button :icon="Bell" circle aria-label="消息通知" @click="goNotifications" />
           </el-badge>
 
           <el-dropdown v-if="userStore.isLoggedIn" @command="handleCommand">
-            <span class="front-navbar__user">
+            <span class="front-navbar__user" :aria-label="userStore.userInfo?.name || '个人菜单'">
               <span class="front-navbar__avatar">{{ userStore.userInfo?.avatar }}</span>
               <span class="front-navbar__name">{{ userStore.userInfo?.name }}</span>
               <el-tag size="small" type="info" effect="plain">{{ roleLabel }}</el-tag>
@@ -274,8 +262,44 @@ html.dark .front-navbar {
 }
 
 @media (max-width: 768px) {
-  .front-navbar__search {
+  .front-navbar {
+    height: auto;
+  }
+
+  .front-navbar__inner {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px 12px;
+  }
+
+  .front-navbar__logo {
+    flex-shrink: 0;
+  }
+
+  .front-navbar__nav {
+    order: 1;
+    flex: 1 0 100%;
+    justify-content: space-around;
+  }
+
+  .front-navbar__link {
+    padding: 6px 10px;
+    white-space: nowrap;
+  }
+
+  .front-navbar__actions {
+    gap: 6px;
+    margin-left: auto;
+  }
+
+  .front-navbar__search,
+  .front-navbar__name,
+  .front-navbar__user .el-tag {
     display: none;
+  }
+
+  .front-navbar__actions :deep(.el-button + .el-button) {
+    margin-left: 0;
   }
 }
 </style>
