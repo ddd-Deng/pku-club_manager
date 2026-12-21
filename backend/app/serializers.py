@@ -35,8 +35,11 @@ def user_data(db: Session, user: User) -> dict:
     }
 
 
-def club_data(db: Session, club: Club) -> dict:
-    count = db.scalar(select(func.count()).select_from(Member).where(Member.club_id == club.id))
+def club_data(db: Session, club: Club, *, member_count: int | None = None) -> dict:
+    if member_count is None:
+        member_count = db.scalar(
+            select(func.count()).select_from(Member).where(Member.club_id == club.id)
+        )
     return {
         "id": club.id,
         "name": club.name,
@@ -48,8 +51,21 @@ def club_data(db: Session, club: Club) -> dict:
         "introduction": plain_text(club.introduction),
         "foundedAt": club.founded_at.isoformat(),
         "tags": club.tags,
-        "memberCount": count,
+        "memberCount": member_count,
     }
+
+
+def clubs_data(db: Session, clubs: list[Club]) -> list[dict]:
+    if not clubs:
+        return []
+    counts = dict(
+        db.execute(
+            select(Member.club_id, func.count())
+            .where(Member.club_id.in_([club.id for club in clubs]))
+            .group_by(Member.club_id)
+        ).all()
+    )
+    return [club_data(db, club, member_count=counts.get(club.id, 0)) for club in clubs]
 
 
 def club_relation(db: Session, club_id: str, user: User) -> str:
@@ -98,21 +114,34 @@ def registration_count(db: Session, activity_id: str) -> int:
     )
 
 
-def activity_data(db: Session, activity: Activity, user: User | None = None) -> dict:
-    registered = bool(
-        user
-        and db.scalar(
-            select(Registration.id).where(
-                Registration.activity_id == activity.id,
-                Registration.user_id == user.id,
-                Registration.status == "registered",
+def activity_data(
+    db: Session,
+    activity: Activity,
+    user: User | None = None,
+    *,
+    club_name: str | None = None,
+    registered_count: int | None = None,
+    registered: bool | None = None,
+) -> dict:
+    if registered is None:
+        registered = bool(
+            user
+            and db.scalar(
+                select(Registration.id).where(
+                    Registration.activity_id == activity.id,
+                    Registration.user_id == user.id,
+                    Registration.status == "registered",
+                )
             )
         )
-    )
+    if registered_count is None:
+        registered_count = registration_count(db, activity.id)
+    if club_name is None:
+        club_name = db.get(Club, activity.club_id).name
     return {
         "id": activity.id,
         "clubId": activity.club_id,
-        "clubName": db.get(Club, activity.club_id).name,
+        "clubName": club_name,
         "title": activity.title,
         "cover": activity.cover,
         "description": activity.description,
@@ -121,10 +150,52 @@ def activity_data(db: Session, activity: Activity, user: User | None = None) -> 
         "endTime": iso(activity.end_time),
         "status": activity.status,
         "capacity": activity.capacity,
-        "registeredCount": registration_count(db, activity.id),
+        "registeredCount": registered_count,
         "type": activity.type,
         "registered": registered,
     }
+
+
+def activities_data(
+    db: Session, activities: list[Activity], user: User | None = None
+) -> list[dict]:
+    if not activities:
+        return []
+    ids = [item.id for item in activities]
+    counts = dict(
+        db.execute(
+            select(Registration.activity_id, func.count())
+            .where(Registration.activity_id.in_(ids), Registration.status == "registered")
+            .group_by(Registration.activity_id)
+        ).all()
+    )
+    club_names = dict(
+        db.execute(
+            select(Club.id, Club.name).where(Club.id.in_({item.club_id for item in activities}))
+        ).all()
+    )
+    registered_ids = set()
+    if user:
+        registered_ids = set(
+            db.scalars(
+                select(Registration.activity_id).where(
+                    Registration.activity_id.in_(ids),
+                    Registration.user_id == user.id,
+                    Registration.status == "registered",
+                )
+            ).all()
+        )
+    return [
+        activity_data(
+            db,
+            item,
+            user,
+            club_name=club_names[item.club_id],
+            registered_count=counts.get(item.id, 0),
+            registered=item.id in registered_ids,
+        )
+        for item in activities
+    ]
 
 
 def registration_data(db: Session, item: Registration) -> dict:
