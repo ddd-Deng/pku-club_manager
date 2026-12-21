@@ -235,13 +235,13 @@ const sortedActivities = computed(() => {
 
 /** 我与该社团的关系：驱动状态提示与申请按钮，解决"提交后看不到进度"的问题 */
 const myStatus = computed(() => club.value?.myStatus ?? null)
-const isMember = computed(() => myStatus.value === 'member' || myStatus.value === 'approved')
+const isMember = computed(() => myStatus.value === 'member')
 const canApply = computed(() => !isMember.value && myStatus.value !== 'pending')
 
 const applyButtonText = computed(() => {
   if (isMember.value) return '已是成员'
   if (myStatus.value === 'pending') return '申请审核中'
-  if (myStatus.value === 'rejected') return '重新申请'
+  if (myStatus.value === 'rejected' || myStatus.value === 'approved') return '重新申请'
   return '申请加入'
 })
 
@@ -249,11 +249,16 @@ const applyButtonText = computed(() => {
 const relationTip = computed(() => {
   switch (myStatus.value) {
     case 'member':
-    case 'approved':
       return {
         type: 'success' as const,
         title: `你已加入${club.value?.name ?? '该社团'}`,
         description: '可在个人中心查看我的入社申请与活动报名记录。'
+      }
+    case 'approved':
+      return {
+        type: 'info' as const,
+        title: '曾通过入社审核，目前不在成员名单',
+        description: '你可以重新提交申请，等待社长审核。'
       }
     case 'pending':
       return {
