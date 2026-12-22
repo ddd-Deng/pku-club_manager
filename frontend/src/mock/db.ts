@@ -312,6 +312,36 @@ export const mockDb = {
       capacity: 100,
       registeredCount: 0,
       type: '讲座'
+    },
+    {
+      id: 'a-10',
+      clubId: 'c-1',
+      clubName: '摄影社',
+      title: '校园夜景摄影实践',
+      cover: '🌃',
+      description: '学习使用三脚架和长曝光拍摄校园夜景。',
+      location: '图书馆门口',
+      startTime: iso(9, 19),
+      endTime: iso(9, 21),
+      status: 'unpublished',
+      capacity: 20,
+      registeredCount: 0,
+      type: '实践'
+    },
+    {
+      id: 'a-11',
+      clubId: 'c-1',
+      clubName: '摄影社',
+      title: '摄影构图入门讲座',
+      cover: '📷',
+      description: '通过校园风景照片讲解构图技巧。',
+      location: '社团活动室',
+      startTime: iso(-7, 14),
+      endTime: iso(-7, 16),
+      status: 'finished',
+      capacity: 40,
+      registeredCount: 32,
+      type: '讲座'
     }
   ] as Activity[],
 
