@@ -34,7 +34,7 @@ mockRoute('GET', '/api/test/hello', (): HelloResult => {
 mockRoute('GET', '/api/venues', () => mockDb.venues)
 
 mockRoute('POST', '/api/venue-reservations', (ctx) => {
-  const user = requireRole(ctx, ['clubAdmin', 'admin'])
+  const user = requireRole(ctx, ['clubAdmin'])
   const venue = mockDb.venues.find((item) => item.id === readString(ctx.data, 'venueId'))
   if (!venue) {
     throw new MockError(1404, '场地不存在')
@@ -49,12 +49,13 @@ mockRoute('POST', '/api/venue-reservations', (ctx) => {
     throw new MockError(1414, '该时段已被预约')
   }
   slot.available = false
-  const reservation: VenueReservation = {
+  const reservation: VenueReservation & { userId: string } = {
     id: `vr-${Date.now()}`,
     venueId: venue.id,
     venueName: venue.name,
     clubId: user.clubId ?? '-',
     clubName: user.clubName ?? '-',
+    userId: user.id,
     date,
     timeSlot,
     purpose: readString(ctx.data, 'purpose'),
@@ -71,12 +72,18 @@ mockRoute('POST', '/api/venue-reservations', (ctx) => {
 mockRoute('GET', '/api/venue-reservations', (ctx) => {
   const user = requireRole(ctx, ['clubAdmin', 'admin'])
   const status = readString(ctx.params, 'status')
+  const clubId = readString(ctx.params, 'clubId')
   const list = mockDb.reservations.filter((item) => {
     if (user.role === 'clubAdmin' && item.clubId !== user.clubId) return false
+    if (user.role === 'admin' && clubId && item.clubId !== clubId) return false
     if (status && item.status !== status) return false
     return true
   })
-  return paginate(list, ctx.params.page, ctx.params.pageSize)
+  return paginate(
+    list.sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    ctx.params.page,
+    ctx.params.pageSize
+  )
 })
 
 mockRoute('PUT', '/api/venue-reservations/:id', (ctx) => {
@@ -92,7 +99,31 @@ mockRoute('PUT', '/api/venue-reservations/:id', (ctx) => {
   if (action !== 'approve' && action !== 'reject') {
     throw new MockError(1003, 'action 只能为 approve 或 reject')
   }
+  const comment = readString(ctx.data, 'comment')
+  if (Array.from(comment).length > 500) {
+    throw new MockError(1003, '审批意见不能超过 500 字')
+  }
   reservation.status = action === 'approve' ? 'approved' : 'rejected'
+  reservation.comment = comment
+  reservation.reviewedAt = new Date().toISOString()
+  if (action === 'reject') {
+    const slot = mockDb.venues
+      .find((venue) => venue.id === reservation.venueId)
+      ?.slots.find(
+        (item) => item.date === reservation.date && item.timeSlot === reservation.timeSlot
+      )
+    if (slot) slot.available = true
+  }
+  mockDb.notifications.push({
+    id: `n-${crypto.randomUUID()}`,
+    userId: reservation.userId,
+    type: 'venue',
+    title: '场地预约审批反馈',
+    content: `「${reservation.venueName} ${reservation.date} ${reservation.timeSlot}」预约已${action === 'approve' ? '通过' : '被拒绝'}`,
+    link: '/admin',
+    read: false,
+    createdAt: reservation.reviewedAt
+  })
   return reservation
 })
 

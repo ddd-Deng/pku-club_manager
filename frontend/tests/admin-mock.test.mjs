@@ -59,6 +59,71 @@ function setup(storage = new Map()) {
   return { mockDb, call, login, dispatchMock, setToken }
 }
 
+test('venue approval lists reservations, records decisions, warns the applicant and releases rejected slots', () => {
+  const { call, login, mockDb } = setup()
+  const admin = login('admin')
+  const owner = login('2021002')
+  const student = login('2024001')
+  const path = '/api/venue-reservations'
+  const seeded = mockDb.reservations[0]
+  const venue = mockDb.venues.find((item) => item.id === seeded.venueId)
+  const occupied = venue.slots.find(
+    (slot) => slot.date === seeded.date && slot.timeSlot === seeded.timeSlot
+  )
+  const free = venue.slots.find((slot) => slot.available)
+  const payload = {
+    venueId: venue.id,
+    date: free.date,
+    timeSlot: free.timeSlot,
+    purpose: '测试预约'
+  }
+
+  assert.throws(() => call('GET', path, student), { code: 403 })
+  assert.throws(() => call('POST', path, admin, payload), { code: 403 })
+  const created = call('POST', path, owner, payload)
+  assert.equal(call('GET', path, admin, {}, { status: 'pending', pageSize: 1 }).total, 2)
+  assert.equal(
+    call('GET', path, admin, {}, { status: 'pending', pageSize: 1, page: 2 }).list.length,
+    1
+  )
+  assert.equal(call('GET', path, admin, {}, { clubId: 'c-2' }).total, 0)
+  assert.throws(() => call('PUT', `${path}/${seeded.id}`, owner, { action: 'approve' }), {
+    code: 403
+  })
+  assert.throws(
+    () =>
+      call('PUT', `${path}/${seeded.id}`, admin, { action: 'approve', comment: '字'.repeat(501) }),
+    { code: 1003 }
+  )
+
+  const rejected = call('PUT', `${path}/${seeded.id}`, admin, {
+    action: 'reject',
+    comment: '时间冲突'
+  })
+  assert.equal(rejected.status, 'rejected')
+  assert.equal(rejected.comment, '时间冲突')
+  assert.ok(rejected.reviewedAt)
+  assert.equal(occupied.available, true)
+  const approved = call('PUT', `${path}/${created.id}`, admin, {
+    action: 'approve',
+    comment: '同意使用'
+  })
+  assert.equal(approved.status, 'approved')
+  assert.equal(free.available, false)
+  assert.equal(call('GET', path, admin, {}, { status: 'pending' }).total, 0)
+  assert.equal(call('GET', path, owner, {}, { status: 'approved' }).list[0].comment, '同意使用')
+  assert.equal(call('GET', path, owner, {}, { status: 'rejected' }).list[0].comment, '时间冲突')
+  assert.throws(() => call('PUT', `${path}/${created.id}`, admin, { action: 'reject' }), {
+    code: 1410
+  })
+  assert.equal(
+    mockDb.notifications.filter(
+      (item) => item.type === 'venue' && item.userId === 'u-club' && !item.read
+    ).length,
+    2
+  )
+})
+
 test('activity ranking uses recent registrations and deduplicated search visits', () => {
   const { call, mockDb, login } = setup()
   const token = login('2024001')
